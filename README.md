@@ -1,12 +1,13 @@
 <div align="center">
 
-<sub><a href="https://github.com/talonlabs"><b>TALON LABS</b></a></sub>
+<p><a href="https://github.com/talonlabs"><img alt="Talon Labs" src="https://raw.githubusercontent.com/talonlabs/.github/main/assets/talonlabs-logo.png" width="32" height="32" align="absmiddle"> &nbsp;<b>TALON LABS</b></a></p>
 
 <h1>RIFT</h1>
 
 <p><b>Explore with AI, review with humans, verify behind gates. Regression runs with zero LLM calls.</b></p>
 
 <p>
+  <a href="https://www.npmjs.com/package/@talonlabs/rift"><img alt="npm version" src="https://img.shields.io/npm/v/@talonlabs/rift?style=flat-square&amp;labelColor=24292f&amp;color=6D6AFE"></a>
   <a href="https://github.com/talonlabs/rift/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/talonlabs/rift/ci.yml?branch=main&amp;style=flat-square&amp;label=CI&amp;labelColor=24292f"></a>
   <a href="./LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-57606a?style=flat-square&amp;labelColor=24292f"></a>
   <img alt="TypeScript" src="https://img.shields.io/badge/language-TypeScript-57606a?style=flat-square&amp;labelColor=24292f">
@@ -15,6 +16,7 @@
 
 <p>
   <a href="#quickstart">Quickstart</a> &nbsp;|&nbsp;
+  <a href="#local-installation-and-source-development">Local installation</a> &nbsp;|&nbsp;
   <a href="#how-it-works">How it works</a> &nbsp;|&nbsp;
   <a href="#verification--transparency">Verification &amp; Transparency</a> &nbsp;|&nbsp;
   <a href="#documentation">Documentation</a>
@@ -24,49 +26,21 @@
 
 RIFT is an evidence-first AI end-to-end testing framework. A model explores only the capabilities your tests do not yet cover; once a human confirms the proposed path and verification gates pass, RIFT compiles it into a reusable plan that runs deterministically in every later regression.
 
-![RIFT demo: offline fake-tested pipeline walkthrough](docs/assets/demo.gif)
-
-*Offline, fake-tested demo recorded from `pnpm demo /tmp/rift-demo` with a scripted fake provider and fake agent-browser. npm preamble trimmed and idle waits shortened.*
-
-## How it works
-
-```mermaid
-flowchart LR
-    Explore["AI Explore<br/>Propose a path for a capability gap"] --> Confirm["Human Confirm<br/>Review and confirm the candidate"]
-    Confirm --> Gates["Gates G1-G6<br/>Verify locators, reruns, and assertions"]
-    Gates -->|"UNVERIFIED to TESTED"| Compile["Promote knowledge<br/>Compile test plan"]
-    Compile --> Regression["Zero-LLM Regression<br/>Deterministic runs with evidence"]
-    Regression -.->|"reuse verified knowledge"| Explore
-
-    classDef base fill:#f6f8fa,stroke:#57606a,color:#1f2328;
-    classDef core fill:#24292f,stroke:#24292f,color:#ffffff;
-    class Explore,Confirm,Compile base;
-    class Gates,Regression core;
-```
-
-| Explore only the gap | Keep review explicit | Audit every run |
-| --- | --- | --- |
-| Existing verified knowledge runs deterministically. The model is called only to explore a missing capability. | Every candidate stays pending until a human confirms it and the applicable gates pass. Promotion stops at `TESTED`; nothing becomes `STABLE` automatically. | Compiled plans and evidence indexes link artifacts by URI and SHA-256, and record the number of model calls. |
-
-The gates check locator uniqueness (G1), an independent rerun (G2), negative cases (G3), dynamic-value rejection (G4), fail-to-pass behavior for repairs (G5), and assertion strength (G6). Some gates are conditional; see [RFC-0001](docs/RFC/RFC-0001.md).
-
 ## Quickstart
 
-Requires Node.js >= 20 and pnpm 10 for a source checkout. The built-in demo is **offline and fake-tested**: it needs no API key, no Chrome, and no network once dependencies are installed.
+### Step 1: Run the offline demo
+
+Requires Node.js >= 20 and npm. The first run downloads the package from npm.
 
 ```bash
-git clone https://github.com/talonlabs/rift.git
-cd rift
-pnpm install
-pnpm build
-pnpm demo /tmp/rift-demo
+npx @talonlabs/rift demo
 ```
 
-> **Package availability:** [`@talonlabs/rift@0.1.0`](https://www.npmjs.com/package/@talonlabs/rift) is available on npm. Run the same offline, fake-tested demo without cloning (Node.js >= 20):
->
-> ```bash
-> npx --yes @talonlabs/rift@0.1.0 demo /tmp/rift-demo
-> ```
+The demo takes about **8 seconds** (7.6 seconds in our run of `@talonlabs/rift@0.1.0`; download time and hardware affect the total). It is **offline and fake-tested**, using a scripted fake provider and a fake browser, with **zero LLM calls**. No API key, Chrome, or source checkout is needed. To skip the npm confirmation prompt, use `npx --yes @talonlabs/rift@0.1.0 demo`.
+
+![RIFT demo: offline fake-tested pipeline walkthrough](docs/assets/demo.gif)
+
+*Rendered from the captured output of `npx --yes @talonlabs/rift@0.1.0 demo`, using a scripted fake provider and fake agent-browser. Selected output lines are shown; long identifiers and lines are shortened, and playback is retimed for readability.*
 
 `rift demo` copies the bundled `demo-shop` project, installs the refund exploration gap **only in that copy**, and walks through the full loop:
 
@@ -74,15 +48,15 @@ pnpm demo /tmp/rift-demo
 2. A demo-only simulated human confirms that exact candidate hash.
 3. `verify` runs gates G1/G2/G4/G6 with the bundled **fake** agent-browser and promotes the candidate from `UNVERIFIED` to `TESTED`.
 4. RIFT promotes and compiles the knowledge, then runs **3 zero-LLM regressions** with `refund.requested` business-state evidence (`llmCalls: 0`).
-5. Evidence indexes, `demo-summary.json`, and a rerunnable `demo-app/` remain in `/tmp/rift-demo`; the fake provider config is disabled again.
+5. Evidence indexes, `demo-summary.json`, and a rerunnable `demo-app/` remain in `./rift-demo` (or the directory you pass); the fake provider config is disabled again.
 
 <details>
 <summary>Show demo console output</summary>
 
-Actual output (trimmed, paths/ids elided; one local run):
+Representative output (trimmed, paths/ids elided; completion time from an anonymous run of `@talonlabs/rift@0.1.0`):
 
 ```console
-▶ RIFT demo: /tmp/rift-demo
+▶ RIFT demo: <working-directory>/rift-demo
 ▶ demo-shop serving on http://127.0.0.1:<port>/ (in-memory API + Web UI)
 ▶ labels: FAKE scripted provider + FAKE agent-browser fixture — offline
           pipeline walkthrough, NOT real-provider/real-browser evidence
@@ -118,7 +92,7 @@ Validation PASSED
   ✓ assertion refund.requested (business_state): business state evidenced (refund_status="退款处理中")
 ✓ regression PASSED: checkout.refund
 
-✓ demo complete in 23487 ms — 1 fake explore → verify gates → 3/3 zero-LLM regressions
+✓ demo complete in 7554 ms — 1 fake explore → verify gates → 3/3 zero-LLM regressions
   labels: FAKE scripted provider + FAKE agent-browser; offline pipeline walkthrough
 ```
 
@@ -126,21 +100,28 @@ Validation PASSED
 
 The demo uses the **guided** Step 5 overlay (`mode: guided` in the full output: planned writes are shown to the scripted proposer). Chinese UI and state strings in the output (for example, `申请退款` and `退款处理中`) are the demo-shop fixture's own labels, kept verbatim so locators and business-state assertions match them. The demo target must be a fresh, empty directory; pass a new path to rerun it.
 
-### CLI usage
+## Local installation and source development
 
-From the root of a built source checkout:
+### Install from npm
+
+[`@talonlabs/rift@0.1.0`](https://www.npmjs.com/package/@talonlabs/rift) is available on npm and installs the `rift` binary. pnpm is not needed.
 
 ```bash
-node apps/cli/dist/main.js doctor --project /tmp/rift-demo
-node apps/cli/dist/main.js init /tmp/my-tests --name my-project
-node apps/cli/dist/main.js validate /tmp/my-tests
+npm install --global @talonlabs/rift
+rift demo /tmp/rift-demo
 ```
 
-With a global install, use the `rift` binary instead. In real projects, a human reviews each candidate and runs `rift explore --confirm <id>` (or `--reject --reason`), followed by `rift verify`. The [5-minute quickstart](docs/guides/quickstart.md) covers project configuration in detail.
+### Build from source
 
-### npm package
+Requires Node.js >= 20 and pnpm 10.
 
-The package is [`@talonlabs/rift@0.1.0`](https://www.npmjs.com/package/@talonlabs/rift) on npm (binary name `rift`).
+```bash
+git clone https://github.com/talonlabs/rift.git
+cd rift
+pnpm install
+pnpm build
+pnpm demo /tmp/rift-demo
+```
 
 To build and install a local tarball from the source checkout instead:
 
@@ -152,16 +133,41 @@ cd /tmp && rift demo
 
 The tarball has zero runtime dependencies and bundles the project template, demo-shop assets, Step 5 overlay, and offline fake agent-browser fixture.
 
-Use the following commands to run the demo or install the CLI globally from npm (Node.js >= 20; pnpm is not needed):
+### CLI usage
+
+With the CLI installed from npm:
 
 ```bash
-npx --yes @talonlabs/rift@0.1.0 demo /tmp/rift-demo
-
-npm install --global @talonlabs/rift
-rift demo /tmp/rift-demo
+rift doctor --project /tmp/rift-demo
+rift init /tmp/my-tests --name my-project
+rift validate /tmp/my-tests
 ```
 
-The previously published `@riftqa/cli@0.1.0` (2026-12-24) remains on [npm](https://www.npmjs.com/package/@riftqa/cli) under its old name.
+From the root of a built source checkout, replace `rift` with `node apps/cli/dist/main.js`. In real projects, a human reviews each candidate and runs `rift explore --confirm <id>` (or `--reject --reason`), followed by `rift verify`. The [5-minute quickstart](docs/guides/quickstart.md) covers project configuration in detail.
+
+Previously published as `@riftqa/cli@0.1.0`; new installations should use `@talonlabs/rift`.
+
+## How it works
+
+```mermaid
+flowchart LR
+    Explore["AI Explore<br/>Propose a path for a capability gap"] --> Confirm["Human Confirm<br/>Review and confirm the candidate"]
+    Confirm --> Gates["Gates G1-G6<br/>Verify locators, reruns, and assertions"]
+    Gates -->|"UNVERIFIED to TESTED"| Compile["Promote knowledge<br/>Compile test plan"]
+    Compile --> Regression["Zero-LLM Regression<br/>Deterministic runs with evidence"]
+    Regression -.->|"reuse verified knowledge"| Explore
+
+    classDef base fill:#f6f8fa,stroke:#57606a,color:#1f2328;
+    classDef core fill:#24292f,stroke:#24292f,color:#ffffff;
+    class Explore,Confirm,Compile base;
+    class Gates,Regression core;
+```
+
+| Explore only the gap | Keep review explicit | Audit every run |
+| --- | --- | --- |
+| Existing verified knowledge runs deterministically. The model is called only to explore a missing capability. | Every candidate stays pending until a human confirms it and the applicable gates pass. Promotion stops at `TESTED`; nothing becomes `STABLE` automatically. | Compiled plans and evidence indexes link artifacts by URI and SHA-256, and record the number of model calls. |
+
+The gates check locator uniqueness (G1), an independent rerun (G2), negative cases (G3), dynamic-value rejection (G4), fail-to-pass behavior for repairs (G5), and assertion strength (G6). Some gates are conditional; see [RFC-0001](docs/RFC/RFC-0001.md).
 
 ## Explore your own app
 
