@@ -16,9 +16,8 @@ with **zero model calls**. Promotion stops at `TESTED`; nothing becomes
 
 Requires Node.js >= 20.
 
-The publishable package is now `@talonlabs/rift`. It is **not yet published**
-to npm; until then, build the local tarball from a source checkout with
-`pnpm pack:cli` (`apps/cli/dist/talonlabs-rift-0.1.0.tgz`).
+`@talonlabs/rift` is available on [npm](https://www.npmjs.com/package/@talonlabs/rift).
+Install it globally or run it directly with `npx @talonlabs/rift`.
 
 ```bash
 npm install --global @talonlabs/rift
