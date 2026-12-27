@@ -62,7 +62,11 @@ pnpm build
 pnpm demo /tmp/rift-demo
 ```
 
-> **Package availability:** `@talonlabs/rift` is **not yet published** to npm. Until then, use the source checkout or the [local tarball](#npm-package).
+> **Package availability:** [`@talonlabs/rift@0.1.0`](https://www.npmjs.com/package/@talonlabs/rift) is available on npm. Run the same offline, fake-tested demo without cloning (Node.js >= 20):
+>
+> ```bash
+> npx --yes @talonlabs/rift@0.1.0 demo /tmp/rift-demo
+> ```
 
 `rift demo` copies the bundled `demo-shop` project, installs the refund exploration gap **only in that copy**, and walks through the full loop:
 
@@ -136,9 +140,9 @@ With a global install, use the `rift` binary instead. In real projects, a human 
 
 ### npm package
 
-The publishable package is `@talonlabs/rift` (binary name `rift`). It is **not yet published** to npm; publication waits for maintainer approval.
+The package is [`@talonlabs/rift@0.1.0`](https://www.npmjs.com/package/@talonlabs/rift) on npm (binary name `rift`).
 
-To install the current version globally, build a local tarball from the source checkout:
+To build and install a local tarball from the source checkout instead:
 
 ```bash
 pnpm pack:cli
@@ -148,7 +152,7 @@ cd /tmp && rift demo
 
 The tarball has zero runtime dependencies and bundles the project template, demo-shop assets, Step 5 overlay, and offline fake agent-browser fixture.
 
-After `@talonlabs/rift` is published, the following commands will run the demo or install the CLI globally (Node.js >= 20; pnpm is not needed):
+Use the following commands to run the demo or install the CLI globally from npm (Node.js >= 20; pnpm is not needed):
 
 ```bash
 npx --yes @talonlabs/rift@0.1.0 demo /tmp/rift-demo

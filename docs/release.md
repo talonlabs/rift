@@ -1,19 +1,26 @@
 # Release checklist — `@talonlabs/rift`
 
-Status: **PUBLISHED** — `@riftqa/cli@0.1.0` is live on the public npm registry
+Current release: **PUBLISHED** — [`@talonlabs/rift@0.1.0`](https://www.npmjs.com/package/@talonlabs/rift)
+is live on the public npm registry (published 2026-12-27), and the
+[GitHub Release `v0.1.0`](https://github.com/talonlabs/rift/releases/tag/v0.1.0)
+is published. Anonymous verification of `npx --yes @talonlabs/rift@0.1.0`
+passed for `--version`, `doctor --json`, `demo`, and `validate`. Do not
+republish this version.
+
+Previous release: **PUBLISHED** — `@riftqa/cli@0.1.0` is live on the public npm registry
 (published 2026-12-24T13:39:52.850Z from `main` @
 `e8d090d1ee2b6426133627a1b0ffcb1b7826451f`) under the neutral maintainer
 account `riftqa-maint` / npm org `riftqa`.
 
-The GitHub Release `v0.1.0` remains a **draft** (not published), and the
-promotion article / Show HN remain **held**. `0.1.0` is immutable on npm; do
-not republish it. The audit and checklist below are retained as release
+At the time of that previous release, the GitHub Release `v0.1.0` was a
+**draft** (not published), and the promotion article / Show HN were **held**.
+`0.1.0` is immutable on npm; do not republish it. The audit and checklist below are retained as release
 evidence and as a template for future versions/patch releases.
 
 The publishable package was renamed from `@riftqa/cli` to `@talonlabs/rift`;
 repository/homepage/bugs URLs point at `https://github.com/talonlabs/rift`,
 and `pnpm pack:cli` now produces `apps/cli/dist/talonlabs-rift-<version>.tgz`.
-`@talonlabs/rift` is **not yet published** to npm. The published-release
+The published-release
 evidence and pre-publish audit below record the earlier `@riftqa/cli@0.1.0`
 release and are left as written. In the checklist template, package and
 tarball names are updated to `@talonlabs/rift` / `talonlabs-rift-*`.

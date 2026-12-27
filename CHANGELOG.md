@@ -12,7 +12,7 @@ new RFC (§20.3).
   `publishConfig.access: "public"`; local tarball
   `apps/cli/dist/talonlabs-rift-0.1.0.tgz`), and pointed package/docs URLs at
   `https://github.com/talonlabs/rift`. Internal private workspace packages
-  remain under `@rift/*`. `@talonlabs/rift` is not yet published to npm;
+  remain under `@rift/*`. `@talonlabs/rift@0.1.0` was published to npm on 2026-12-27;
   `@riftqa/cli@0.1.0` remains the previously published package. Historical
   entries below that mention `@rift/cli` or `@riftqa/cli` describe the
   pre-migration package names and are left unchanged.

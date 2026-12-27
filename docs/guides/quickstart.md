@@ -5,8 +5,8 @@ takes under five minutes. The built-in demo is **offline and fake-tested**:
 no real API key, Chrome or network — it uses a scripted fake provider and a
 bundled fake agent-browser fixture.
 
-Requirements: Node.js >= 20 for the CLI via `npm`/`npx` (once `@talonlabs/rift`
-is published); a source checkout additionally needs pnpm 10 (`packageManager`
+Requirements: Node.js >= 20 for the CLI via `npm`/`npx`; a source checkout
+additionally needs pnpm 10 (`packageManager`
 in `package.json`).
 
 Commands in steps 2–5 use the installed `rift` command. Replace `rift` with
@@ -153,11 +153,11 @@ real environments.
 
 ## npm package and local tarballs
 
-The publishable package is now `@talonlabs/rift` (bin `rift` unchanged). It is
-**not yet published** to npm. After publication,
+The package [`@talonlabs/rift@0.1.0`](https://www.npmjs.com/package/@talonlabs/rift)
+is available on npm (bin `rift` unchanged).
 `npx --yes @talonlabs/rift@0.1.0 demo /tmp/rift-demo` is the one-command entry
-and `npm install --global @talonlabs/rift` provides `rift` on `PATH`. Until
-then, use a source checkout or the local tarball below. The previously
+and `npm install --global @talonlabs/rift` provides `rift` on `PATH`. You can
+also use a source checkout or the local tarball below. The previously
 published `@riftqa/cli@0.1.0` (2026-12-24) remains on
 [npm](https://www.npmjs.com/package/@riftqa/cli) under its old name.
 
