@@ -1,0 +1,12 @@
+id: service.ready
+kind: business_state
+description: The service reports a ready status; HTTP 200 alone is not proof
+expected:
+  entity: service
+  fields:
+    service_status: ready
+evidence:
+  required:
+    - service_status
+failure_policy:
+  on_missing_evidence: fail

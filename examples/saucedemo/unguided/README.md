@@ -23,17 +23,11 @@ Record and evidence:
 produced (fail-closed ambiguous-target pause); the record is a pending-review
 failure finding. No Stage B confirmation/verify is part of this overlay.
 
-## Not executable with current runner-web extraction
-
-`product.view_flow.yaml` is a **pilot documentation overlay, not a
-Stage-B-executable scenario**. It declares `adapter_native` CSS class
-selectors (`.inventory_details_name`, `.inventory_details_price`) for
-`product.viewed` evidence extraction, but current `packages/runner-web`
-`extractFields` supports only `test_id` (`data-testid`), `role_name` and
-`scope_semantic`. Do not use this overlay to run Stage B/verify as-is; a
-framework extraction follow-up or revised overlay is required. The pilot
-itself paused on ambiguity before candidate generation and never exercised
-this path.
+`product.view_flow.yaml` declares human-authored `adapter_native` CSS
+class selectors (`.inventory_details_name`, `.inventory_details_price`)
+for `product.viewed` evidence extraction. runner-web reads those
+selectors only when they match exactly one element. Model-proposed
+`adapter_native` exploration actions remain rejected.
 
 Policy note (deterministic post-run check): the pilot policy's
 `read_terms: ["View details"]` positively classifies a resolved

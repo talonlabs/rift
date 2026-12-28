@@ -36,7 +36,11 @@
         "BUDGET_EXHAUSTED",
         "SAFETY_BLOCKED",
         "NO_STRONG_ASSERTION",
-        "ENV_UNAVAILABLE"
+        "ENV_UNAVAILABLE",
+        "INVALID_PROPOSAL",
+        "PROVIDER_ERROR",
+        "PRECONDITION_FAILED",
+        "BUSINESS_REJECTED"
       ]
     },
     "tried": {

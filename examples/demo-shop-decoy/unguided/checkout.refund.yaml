@@ -52,6 +52,49 @@ planned_writes:
         app: demo-shop
         page: order-detail
         container: refund-confirm
+# Trusted business preconditions for the legacy compatibility
+# fixture. The shop HTML/JS stay unchanged: only 待支付 orders
+# are refundable. The unguided proposer sees only `condition`.
+business_rules:
+  - id: refund.eligible
+    condition: >-
+      Refund writes require the order status to equal an eligible
+      value and the refund status to equal 未申请. Eligible order
+      status is 待支付.
+    applies_to:
+      - action_kind: click
+        accessible_name: 申请退款
+        role: button
+      - action_kind: click
+        accessible_name: 确认退款
+        role: button
+    conditions:
+      - field: order_status
+        equals: 待支付
+      - field: refund_status
+        equals: 未申请
+    extract:
+      order_status:
+        strategy: test_id
+        value: detail-order-status
+      refund_status:
+        strategy: test_id
+        value: refund-status
+business_postconditions:
+  - id: refund.accepted
+    condition: >-
+      A completed refund reports refund_status 退款处理中. A rejected
+      business operation reports 该订单不支持退款.
+    extract:
+      refund_status:
+        strategy: test_id
+        value: refund-status
+    success:
+      - field: refund_status
+        equals: 退款处理中
+    rejected:
+      - field: refund_status
+        equals: 该订单不支持退款
 assertion_specs:
   refund.requested:
     kind: business_state

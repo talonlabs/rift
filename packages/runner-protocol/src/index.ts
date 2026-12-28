@@ -1,5 +1,7 @@
-import type {
-  EvidenceReference, ExecutionPlan, RunnerContext,
+import {
+  isCssSelector,
+  type EvidenceReference, type ExecutionPlan, type LocatorCandidate,
+  type Platform, type RunnerContext,
 } from "@rift/contracts";
 
 export interface AdapterCapabilities {
@@ -46,6 +48,74 @@ export function assertCapabilities(required: string[], declared: AdapterCapabili
   if (missing.length > 0) {
     throw new Error(`Adapter missing required capabilities: ${missing.join(", ")}`);
   }
+}
+
+export type ExtractionCause = "unsupported" | "not_found" | "ambiguous";
+
+/** Human-readable selector/identity for an extraction locator. */
+export function extractionSelectorLabel(candidate: LocatorCandidate): string {
+  if (candidate.strategy === "adapter_native" || candidate.strategy === "test_id") {
+    return candidate.value ?? "";
+  }
+  if (candidate.strategy === "role_name") {
+    return `role=${candidate.role ?? ""} name="${candidate.name ?? ""}"`;
+  }
+  if (candidate.strategy === "scope_semantic") {
+    return `description="${candidate.description ?? ""}" role=${candidate.role ?? ""}`
+      + `${candidate.name ? ` name="${candidate.name}"` : ""}`;
+  }
+  return candidate.value ?? candidate.strategy;
+}
+
+export function formatExtractionError(
+  field: string, candidate: LocatorCandidate, cause: ExtractionCause,
+  detail?: string,
+): string {
+  return `extraction failed for field "${field}": strategy=${candidate.strategy} `
+    + `selector="${extractionSelectorLabel(candidate)}" cause=${cause}`
+    + (detail ? ` (${detail})` : "");
+}
+
+/**
+ * Whether the selected runner can execute this extraction locator.
+ * Used by `rift validate` / `rift explore` preflight so an unsupported
+ * strategy fails before any LLM provider call. Web `adapter_native`
+ * extraction accepts only a single CSS selector (`isCssSelector`).
+ */
+export function checkRunnerExtraction(
+  platform: Platform | string, candidate: LocatorCandidate,
+): { ok: true } | { ok: false; message: string } {
+  const selector = extractionSelectorLabel(candidate);
+  const unsupported = (detail: string) => ({
+    ok: false as const,
+    message: `unsupported extraction strategy=${candidate.strategy} `
+      + `selector="${selector}" for ${platform} runner: ${detail}`,
+  });
+  if (platform === "web") {
+    if (candidate.strategy === "role_name" || candidate.strategy === "test_id"
+      || candidate.strategy === "scope_semantic") {
+      return { ok: true };
+    }
+    if (candidate.strategy === "adapter_native") {
+      if (candidate.value && isCssSelector(candidate.value)) return { ok: true };
+      return unsupported(
+        "web adapter_native extraction requires a single CSS selector "
+        + "(selector lists, XPath, and runtime refs are rejected)");
+    }
+    return unsupported("web runner extracts test_id, role_name, "
+      + "scope_semantic, or a CSS adapter_native selector");
+  }
+  if (platform === "ios" || platform === "android") {
+    if (candidate.strategy === "role_name" || candidate.strategy === "test_id"
+      || candidate.strategy === "scope_semantic"
+      || candidate.strategy === "adapter_native") {
+      return { ok: true };
+    }
+    return unsupported("mobile runner extracts role_name, test_id, "
+      + "scope_semantic, or adapter_native");
+  }
+  return unsupported(
+    `${platform} runner does not execute locator extraction strategies`);
 }
 
 /** Phase 6 (RFC §16) remote runner: only a compiled ExecutionPlan crosses

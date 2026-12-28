@@ -1,3 +1,6 @@
+import type { BusinessPrecondition, BusinessRule } from "./business-preconditions.js";
+import type { BusinessPostcondition } from "./business-postconditions.js";
+
 export type Lifecycle = "UNVERIFIED" | "TESTED" | "STABLE" | "RETIRED";
 export type Health = "HEALTHY" | "AGING" | "SUSPECT" | "BROKEN";
 export type Platform = "web" | "ios" | "android" | "api" | "performance";
@@ -52,6 +55,13 @@ export interface Scenario {
      *  scenario intent, never sent to the proposer). */
     extract?: Record<string, LocatorCandidate>;
   }>;
+  /** Optional trusted business preconditions. The unguided proposer
+   *  sees only each rule's `condition`; extract locators and
+   *  applies_to stay on the trusted path. */
+  business_rules?: BusinessRule[];
+  /** Optional trusted business postconditions. Evaluated after an
+   *  executed action; a declared rejected value stops exploration. */
+  business_postconditions?: BusinessPostcondition[];
 }
 export interface CapabilityImplementation { recipeId: string; platform: Platform; adapter: string; }
 export interface Capability {
@@ -63,9 +73,17 @@ export interface Capability {
   assertionContracts?: string[]; implementations?: CapabilityImplementation[]; recipes?: string[];
 }
 export type LocatorStrategy = "role_name" | "test_id" | "scope_semantic" | "adapter_native";
+/** Descendant role/name condition that distinguishes otherwise identical
+ *  controls (for example an image button vs a text button). Derived from
+ *  the accessibility tree; never a positional index. */
+export interface LocatorDiscriminator {
+  role?: string;
+  name?: string;
+}
 export interface LocatorCandidate {
   strategy: LocatorStrategy; role?: string; name?: string; value?: string;
   exact?: boolean; description?: string;
+  discriminator?: LocatorDiscriminator;
   /** RFC §4.3/§10.5: a dynamic display value may anchor a locator only when its
    *  business meaning, scope and stability rule are declared explicitly (G4). */
   business_anchor?: { meaning: string; scope: string; validation: string };
@@ -134,6 +152,10 @@ export interface SemanticStep {
   step_key: string;
   scope: { app: string; page?: string; container?: string };
   preconditions?: string[];
+  /** Trusted business preconditions persisted from scenario
+   *  business_rules so verify and zero-LLM regression enforce the
+   *  same live-page rule before a write. */
+  business_preconditions?: BusinessPrecondition[];
   semantic: { role: string; accessible_name?: string; visible_text?: string; purpose: string };
   locator_candidates: LocatorCandidate[];
   disambiguation?: { description: string };
@@ -183,6 +205,7 @@ export interface PlanStep {
   scope: SemanticStep["scope"]; semantic: SemanticStep["semantic"];
   locator_candidates: LocatorCandidate[];
   disambiguation?: { description: string };
+  business_preconditions?: BusinessPrecondition[];
   action: StepAction; assertions: StepAssertion[];
   dependsOn: number[];
 }
@@ -322,7 +345,9 @@ export interface ConfirmationRecord {
  *  scenario + gap + reason; resolved, never deleted. */
 export type NegativeKnowledgeReason =
   | "AMBIGUOUS_LOCATOR" | "NO_STABLE_ANCHOR" | "BUDGET_EXHAUSTED"
-  | "SAFETY_BLOCKED" | "NO_STRONG_ASSERTION" | "ENV_UNAVAILABLE";
+  | "SAFETY_BLOCKED" | "NO_STRONG_ASSERTION" | "ENV_UNAVAILABLE"
+  | "INVALID_PROPOSAL" | "PROVIDER_ERROR" | "PRECONDITION_FAILED"
+  | "BUSINESS_REJECTED";
 export interface NegativeKnowledge {
   id: string; scenario: string; gap: string; reason: NegativeKnowledgeReason;
   tried?: string[]; tokens_used?: number;
@@ -356,9 +381,13 @@ export interface DataFixture {
   scenarios?: string[];
 }
 
+export * from "./business-preconditions.js";
+export * from "./business-postconditions.js";
 export * from "./canonical-hash.js";
 export * from "./candidate-review.js";
 export * from "./css-selector.js";
+export * from "./locator-stability.js";
+export * from "./locator-synthesis.js";
 export * from "./semantic-scope.js";
 export * from "./session-name.js";
 

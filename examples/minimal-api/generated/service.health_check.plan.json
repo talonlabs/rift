@@ -1,0 +1,74 @@
+{
+  "scenarioId": "service.health_check",
+  "platform": "api",
+  "environment": "local",
+  "baseUrl": "http://127.0.0.1:4180",
+  "capabilities": [
+    "service.health"
+  ],
+  "assertions": [
+    "service.ready"
+  ],
+  "steps": [
+    {
+      "index": 0,
+      "step_key": "service.health_api",
+      "capabilityId": "service.health",
+      "recipeId": "service.health.api",
+      "recipeVersion": "1.0.0",
+      "platform": "api",
+      "adapter": "api.http",
+      "scope": {
+        "app": "minimal-api"
+      },
+      "semantic": {
+        "role": "endpoint",
+        "accessible_name": "GET /health",
+        "purpose": "Read service health and extract the status field as evidence"
+      },
+      "locator_candidates": [
+        {
+          "strategy": "adapter_native",
+          "value": "GET /health"
+        }
+      ],
+      "action": {
+        "kind": "http",
+        "http": {
+          "method": "GET",
+          "path": "/health",
+          "headers": {
+            "authorization": "Bearer {{secret:minimal-api-token}}"
+          },
+          "expect_status": 200,
+          "extract_json": {
+            "service_status": "$.status"
+          }
+        }
+      },
+      "assertions": [
+        {
+          "kind": "business_state",
+          "contract": "service.ready"
+        }
+      ],
+      "dependsOn": []
+    }
+  ],
+  "requiredCapabilities": [
+    "http"
+  ],
+  "provenance": {
+    "scenario_hash": "sha256:6fe51b672e8d908acf6dff8cfa859c01ea926ed1baa7b810712bd72558c016af",
+    "recipe_versions": [
+      {
+        "id": "service.health.api",
+        "version": "1.0.0"
+      }
+    ],
+    "compiler_version": "0.1.0",
+    "adapter_version": "0.1.0",
+    "environment_profile_hash": "sha256:f38f0fba649bf986085bc9194976da2a1be0aeee242e703ec8de43c5123988a1",
+    "generated_at": "2026-12-28T08:07:30.673Z"
+  }
+}

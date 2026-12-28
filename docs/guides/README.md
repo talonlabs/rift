@@ -4,8 +4,10 @@
   `rift init`, packaged CLI, troubleshooting.
 - [Verification status and capability matrix](../status.md): what is
   implemented, fake-tested and real-environment-verified.
-- Phase 0: run `rift init <directory>`, optional BYOK provider setup with
-  `rift configure` ([configure guide](configure.md)), then `rift validate <directory>`.
+- Phase 0: run `rift init <directory>` or
+  `rift init <directory> --url <http(s)-url> --goal "<business goal>"`,
+  optional BYOK provider setup with `rift configure`
+  ([configure guide](configure.md)), then `rift validate <directory>`.
 - [Phase 1 Web deterministic loop](phase1-web-loop.md): compile, regression,
   verify, gates G1/G2/G4/G6, evidence.
 - [Phase 2 RSI knowledge reuse loop](phase2-knowledge-reuse.md): Knowledge
@@ -25,3 +27,8 @@
 - [Real-browser E2E](e2e-real.md): real agent-browser + Chrome against
   demo-shop (manual/weekly workflow + `scripts/e2e-real.sh`); default CI
   stays fake/deterministic.
+- v0.2 real-web benchmark: `scripts/bench-v02.mjs --mode fixture` in CI;
+  `--mode real` is manual. Recorded live results are in the
+  [v0.2 acceptance record](../acceptance/v0.2-live-benchmark.md).
+  They are a cross-commit family result, not a same-commit 14/14.
+  `0.2.0` is not published.

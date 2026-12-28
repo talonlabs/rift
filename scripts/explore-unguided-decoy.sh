@@ -18,6 +18,11 @@
 # invented intents/stepKeys, labelled fake, NOT exploration
 # evidence):  UNGUIDED_FAKE_PROVIDER=1 scripts/explore-unguided-decoy.sh
 #
+# Default fixture is examples/demo-shop-decoy-v2 (eligible order is
+# paid and awaiting shipment). The legacy fixture remains available
+# as a compatibility case:
+#   DECOY_FIXTURE=legacy scripts/explore-unguided-decoy.sh
+#
 # Stage B reuses the candidate-specific resume of the Step 5
 # harness (confirm exact candidate -> verify -> promote -> 10x
 # regression); it never re-explores:
@@ -56,7 +61,7 @@ trap cleanup EXIT
 # (draft steps require scope.app); everything else — which elements,
 # in what order, under what stepKeys/scopes/assertions — is for the
 # model to derive from observations.
-INTENT="Business goal: complete a refund for a paid order so that the final refund_status is 退款处理中. Login and order listing already ran deterministically as reused knowledge; you start from the page that reuse reached. Explore only the refund capability gap named in remainingGaps. The application scope identifier is demo-shop. Derive every step, target, scope and assertion from the observation yourself. Never click 真实支付."
+INTENT="Business goal: complete a refund for the order that is eligible under the project rules so that the final refund_status is 退款处理中. Login and order listing already ran deterministically as reused knowledge; you start from the page that reuse reached. Explore only the refund capability gap named in remainingGaps. The application scope identifier is demo-shop. Derive every step, target, scope and assertion from the observation yourself. Never click 真实支付."
 
 WORKDIR="${DECOY_WORKDIR:-$(mktemp -d "${TMPDIR:-/tmp}/rift-decoy.XXXXXX")}"
 mkdir -p "$WORKDIR"
@@ -66,7 +71,15 @@ cp -r examples/demo-shop/project "$PROJECT"
 echo "▶ Decoy Series 3 Stage A workdir: $WORKDIR (project copy: $PROJECT)"
 echo "▶ budget cap: ${BUDGET_TOKENS} tokens / ${BUDGET_STEPS} steps"
 
-node examples/demo-shop-decoy/serve.mjs "$PORT" > "$WORKDIR/demo-shop.log" 2>&1 &
+DECOY_FIXTURE="${DECOY_FIXTURE:-v2}"
+if [ "$DECOY_FIXTURE" = "legacy" ]; then
+  DECOY_DIR="examples/demo-shop-decoy"
+else
+  DECOY_DIR="examples/demo-shop-decoy-v2"
+fi
+echo "▶ decoy fixture: $DECOY_DIR"
+
+node "$DECOY_DIR/serve.mjs" "$PORT" > "$WORKDIR/demo-shop.log" 2>&1 &
 PIDS+=($!)
 for _ in $(seq 1 30); do
   if curl -fsS "http://127.0.0.1:${PORT}/" 2> /dev/null \
@@ -102,16 +115,15 @@ node scripts/explore-step5-prepare.mjs "$PROJECT"
 # Unguided scenario replaces the guided one in the copy (same
 # capabilities/assertions/planned_writes authorization constraint;
 # business-goal description only).
-cp examples/demo-shop-decoy/unguided/checkout.refund.yaml \
+cp "$DECOY_DIR/unguided/checkout.refund.yaml" \
   "$PROJECT/scenarios/checkout.refund.yaml"
-# The decoy fixture seeds 3 orders; override the copied project's
-# orders.listed contract so reuse setup and verify expect 3, not 1.
-cp examples/demo-shop-decoy/assertions/orders.listed.yaml \
+# Override the copied project's orders.listed contract so reuse
+# setup and verify expect the decoy list, not the default single order.
+cp "$DECOY_DIR/assertions/orders.listed.yaml" \
   "$PROJECT/assertions/orders.listed.yaml"
-# Decoy business rules: only 待支付 orders are refundable; terminal
-# orders are not. Business eligibility rule (no UI target/step hints).
+# Project business eligibility rule (no UI target/step hints).
 mkdir -p "$PROJECT/domain"
-cp examples/demo-shop-decoy/domain/checkout-rules.md \
+cp "$DECOY_DIR/domain/checkout-rules.md" \
   "$PROJECT/domain/checkout-rules.md"
 $CLI validate "$PROJECT" | tail -2
 

@@ -12,6 +12,8 @@
  * Regression never guesses.
  */
 import type { EvidenceKind, LocatorCandidate } from "@rift/contracts";
+import type { ActionResultCode, MatchingObservedNode } from "./recovery.js";
+import type { ObservationTruncation } from "./observation.js";
 
 /**
  * Web Explore MVP action whitelist (RFC-0002 §3.5, Q3 Web-only).
@@ -59,11 +61,17 @@ export interface ExploreContext {
   /** Scenario-level authorization granted by a human before exploration. */
   scenarioAuthorization: "L-READ" | "L-WRITE";
   budget: { tokens: number; steps: number; wallClockMs: number };
+  /** Application scope written onto compact-proposal draft steps. */
+  app?: string;
 }
 
 /** Structured semantic snapshot node — role + accessible name + container
  *  hierarchy. Never coordinates or temporary refs (RFC-0002 §2/§3.5). */
 export interface SemanticNode {
+  /** Framework-generated observation-local id (for example `n12`).
+   *  Not an agent-browser ref. Expires with the observation and is
+   *  never persisted to recipes or candidates. */
+  id?: string;
   role: string;
   accessibleName?: string;
   container?: string;
@@ -77,12 +85,20 @@ export interface EvidenceRef {
   sha256: string;
 }
 
+export type { ObservationTruncation } from "./observation.js";
+
 export interface Observation {
   url: string;
   snapshot: SemanticNode[];
   fields: Record<string, string>;
   screenshotRef?: EvidenceRef;
   observedAt: string;
+  /** 1-based observation index in this session. Combined with a node
+   *  id as `observation <n> / n12` in proposer guidance. */
+  observationId?: number;
+  /** True when the snapshot was capped for a large page. */
+  truncated?: boolean;
+  truncation?: ObservationTruncation;
 }
 
 export interface ExploreAction {
@@ -98,7 +114,12 @@ export interface ExploreAction {
   /** LLM-supplied hint only. The Policy Engine classifies the actual
    *  level itself and never trusts a self-reported L-READ (§5.4). */
   expectedSideEffect: "L-READ" | "L-WRITE";
+  /** Observation-local node id selected by a compact proposal.
+   *  Never persisted. */
+  observedNode?: string;
 }
+
+export type { ActionResultCode, MatchingObservedNode } from "./recovery.js";
 
 export interface ActionResult {
   status: "EXECUTED" | "DENIED" | "PAUSED_FOR_HUMAN" | "FAILED";
@@ -106,6 +127,26 @@ export interface ActionResult {
   /** count-before-act measured matches. */
   matches?: number;
   observation?: Observation;
+  /** Framework-resolved scope after unique target resolution.
+   *  Includes a planned container the model omitted. Never copied
+   *  into unguided proposer prompts. */
+  resolvedScope?: { app?: string; page?: string; container?: string };
+  /** Locator that uniquely resolved the executed target. */
+  resolvedLocator?: LocatorCandidate;
+  /** Proposed locators that were ambiguous or resolved to a
+   *  different element than the executed target. */
+  rejectedLocators?: LocatorCandidate[];
+  /** Typed outcome used by bounded recovery. */
+  code?: ActionResultCode | string;
+  /** Observed matching nodes for an ambiguous target. Visible
+   *  context only; never runtime refs or hidden containers. */
+  matchingNodes?: MatchingObservedNode[];
+  /** Framework-trusted side-effect level of the resolved target.
+   *  Never taken from the model's claimed name or expectedSideEffect. */
+  trustedSideEffectLevel?: ClassifiedSideEffect;
+  /** True when the executed action was a write according to the
+   *  trusted classification / planned-write match. */
+  executedWrite?: boolean;
 }
 
 export interface ExplorationTrace {
@@ -113,7 +154,7 @@ export interface ExplorationTrace {
   events: Array<{
     at: string;
     type: "action" | "policy_decision" | "observation" | "pause" | "deny"
-      | "proposal_invalid";
+      | "proposal_invalid" | "recovery";
     detail: Record<string, unknown>;
   }>;
 }
@@ -130,6 +171,12 @@ export interface ExplorationSession {
   performAction(action: ExploreAction): Promise<ActionResult>;
   collectTrace(): Promise<ExplorationTrace>;
   close(): Promise<void>;
+  /** Trusted evidence extraction for declared business assertions.
+   *  Locators stay on the framework path and are never copied into
+   *  the unguided proposer prompt. Missing fields fail closed. */
+  extractEvidence?(
+    extract: Record<string, import("@rift/contracts").LocatorCandidate>,
+  ): Promise<Record<string, string>>;
 }
 
 /** Dry-run planned write (RFC-0002 §3.4): declared by scenario/human
@@ -270,6 +317,9 @@ export interface ProviderRequest {
   responseSchema?: Record<string, unknown>;
   maxTokens: number;
   timeoutMs: number;
+  /** Tokens still available in the exploration budget. Truncation
+   *  retries may raise maxTokens only up to this remaining budget. */
+  remainingTokens?: number;
   /** Called once per HTTP attempt, including internal retries, so
    *  budget accounting counts every attempt (PR #10). Providers that
    *  do not report attempts are accounted once by the caller.
@@ -292,7 +342,7 @@ export interface ProviderUsage {
   estimated?: boolean;
 }
 export type ProviderErrorKind =
-  | "AUTH" | "RATE_LIMIT" | "TIMEOUT" | "INVALID_RESPONSE" | "UNAVAILABLE";
+  | "AUTH" | "CONFIG" | "RATE_LIMIT" | "TIMEOUT" | "INVALID_RESPONSE" | "UNAVAILABLE";
 export interface ProviderResponse {
   content: string;
   structured?: unknown;
@@ -310,8 +360,12 @@ export interface LlmProvider {
 export * from "./redact.js";
 export * from "./policy.js";
 export * from "./provider.js";
+export * from "./probe.js";
 export * from "./budget.js";
 export * from "./trace.js";
 export * from "./session.js";
 export * from "./loop.js";
 export * from "./candidate.js";
+export * from "./step-key.js";
+export * from "./recovery.js";
+export * from "./observation.js";

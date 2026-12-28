@@ -12,5 +12,6 @@ export default defineConfig({
     pool: "forks",
     maxWorkers: 1,
     minWorkers: 1,
+    setupFiles: ["tests/setup/reset-provider-cache.ts"],
   },
 });

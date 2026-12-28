@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import type { ExecutionPlan, PlanStep } from "../../packages/contracts/src/index.js";
+import type { ExecutionPlan, LocatorCandidate, PlanStep } from "../../packages/contracts/src/index.js";
 import { AgentBrowserWebAdapter } from "../../packages/runner-web/src/index.js";
 import { diagnoseRun } from "../../packages/evolution/src/index.js";
 
@@ -367,5 +367,131 @@ describe("runner-web adapter vs fake agent-browser (contract)", () => {
       'scope_semantic description="Alpha article anchor" role=button matched 2 elements');
     const log = readFileSync(join(dir, "commands.jsonl"), "utf8");
     expect(log).not.toContain('"cmd":"click"');
+  }, 30_000);
+});
+
+const SAUCE_EXTRACT = {
+  product_name: { strategy: "adapter_native" as const, value: ".inventory_details_name" },
+  product_price: { strategy: "adapter_native" as const, value: ".inventory_details_price" },
+};
+
+function sauceAdapter(stateDir: string, extraEnv: Record<string, string> = {}, timeoutMs = 600) {
+  return new AgentBrowserWebAdapter({
+    binary: FAKE, locateTimeoutMs: timeoutMs,
+    env: {
+      FAKE_AGENT_BROWSER_STATE_DIR: stateDir,
+      FAKE_AGENT_BROWSER_SAUCEDEMO: "1",
+      ...extraEnv,
+    },
+  });
+}
+
+function sauceDetailPlan(extract: Record<string, LocatorCandidate>): ExecutionPlan {
+  return plan([
+    step({
+      step_key: "product.open_inventory",
+      action: { kind: "open", path: "/" },
+      semantic: { role: "heading", accessible_name: "Products", purpose: "open" },
+      locator_candidates: [{ strategy: "role_name", role: "heading", name: "Products", exact: true }],
+    }),
+    step({
+      step_key: "product.open_backpack",
+      semantic: {
+        role: "button",
+        accessible_name: "View details for Sauce Labs Backpack",
+        purpose: "open product",
+      },
+      locator_candidates: [{
+        strategy: "role_name", role: "button",
+        name: "View details for Sauce Labs Backpack", exact: true,
+        discriminator: { role: "text", name: "Sauce Labs Backpack" },
+      }],
+      action: { kind: "click", extract },
+    }),
+  ]);
+}
+
+describe("runner-web adapter_native CSS extraction (fake-tested)", () => {
+  it("reads Sauce Demo product_name and product_price from class selectors", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "rift-web-sauce-extract-"));
+    const a = sauceAdapter(dir);
+    const ctx = {
+      runId: "sauce-extract", environment: "local",
+      baseUrl: "https://www.saucedemo.com/",
+    };
+    await a.initialize(ctx);
+    const result = await a.execute(sauceDetailPlan(SAUCE_EXTRACT), ctx);
+    await a.cleanup(ctx);
+    expect(result.status, JSON.stringify(result.steps)).toBe("PASSED");
+    expect(result.fields).toMatchObject({
+      product_name: "Sauce Labs Backpack",
+      product_price: "$29.99",
+    });
+  }, 30_000);
+
+  it("zero adapter_native matches fail as not_found for that field", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "rift-web-sauce-missing-"));
+    const a = sauceAdapter(dir, { FAKE_AGENT_BROWSER_SAUCE_MISSING_NAME: "1" }, 400);
+    const ctx = {
+      runId: "sauce-missing", environment: "local",
+      baseUrl: "https://www.saucedemo.com/",
+    };
+    await a.initialize(ctx);
+    const result = await a.execute(sauceDetailPlan(SAUCE_EXTRACT), ctx);
+    await a.cleanup(ctx);
+    expect(result.status).toBe("FAILED");
+    expect(result.error?.code).toBe("EXTRACT_NOT_FOUND");
+    expect(result.error?.message).toContain('field "product_name"');
+    expect(result.error?.message).toContain("strategy=adapter_native");
+    expect(result.error?.message).toContain('selector=".inventory_details_name"');
+    expect(result.error?.message).toContain("cause=not_found");
+  }, 30_000);
+
+  it("two adapter_native matches fail as ambiguous and never read the first", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "rift-web-sauce-amb-"));
+    const a = sauceAdapter(dir, { FAKE_AGENT_BROWSER_SAUCE_DUP_NAME: "1" }, 400);
+    const ctx = {
+      runId: "sauce-amb", environment: "local",
+      baseUrl: "https://www.saucedemo.com/",
+    };
+    await a.initialize(ctx);
+    const result = await a.execute(sauceDetailPlan(SAUCE_EXTRACT), ctx);
+    await a.cleanup(ctx);
+    expect(result.status).toBe("FAILED");
+    expect(result.error?.code).toBe("EXTRACT_AMBIGUOUS");
+    expect(result.error?.message).toContain('field "product_name"');
+    expect(result.error?.message).toContain("strategy=adapter_native");
+    expect(result.error?.message).toContain('selector=".inventory_details_name"');
+    expect(result.error?.message).toContain("cause=ambiguous");
+    expect(result.fields?.product_name).toBeUndefined();
+  }, 30_000);
+
+  it.each([
+    [".inventory_details_name, .inventory_details_price", "selector list"],
+    ["//div[@class='inventory_details_name']", "xpath"],
+    ["@e1", "runtime ref"],
+  ])("unsupported adapter_native selector %s (%s) fails fast", async (value) => {
+    const dir = mkdtempSync(join(tmpdir(), "rift-web-sauce-unsup-"));
+    const timeoutMs = 2_000;
+    const a = sauceAdapter(dir, {}, timeoutMs);
+    const ctx = {
+      runId: "sauce-unsup", environment: "local",
+      baseUrl: "https://www.saucedemo.com/",
+    };
+    await a.initialize(ctx);
+    const started = Date.now();
+    const result = await a.execute(sauceDetailPlan({
+      product_name: { strategy: "adapter_native", value },
+    }), ctx);
+    const elapsed = Date.now() - started;
+    await a.cleanup(ctx);
+    expect(result.status).toBe("FAILED");
+    expect(result.error?.code).toBe("EXTRACT_UNSUPPORTED");
+    expect(result.error?.message).toContain('field "product_name"');
+    expect(result.error?.message).toContain("strategy=adapter_native");
+    expect(result.error?.message).toContain(`selector="${value}"`);
+    expect(result.error?.message).toContain("cause=unsupported");
+    // Fail-fast: unsupported extraction must not consume the locate timeout.
+    expect(elapsed).toBeLessThan(timeoutMs);
   }, 30_000);
 });

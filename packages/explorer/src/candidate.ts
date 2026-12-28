@@ -11,18 +11,22 @@
  * candidate carrying unresolved gaps cannot be confirmed or verified.
  */
 import type {
-  AssertionContract, Candidate, ConfirmationRecord,
+  AssertionContract, BusinessRule, Candidate, ConfirmationRecord,
   ExplorationProvenance, LocatorCandidate, Recipe,
   ReuseDecision, SemanticStep, StepAssertion, TraceReference,
 } from "@rift/contracts";
 import {
-  candidateContentHash, canonicalize, diffCandidateEdits, sha256Hex,
+  candidateContentHash, canonicalize, checkLocatorAnchor,
+  diffCandidateEdits, preconditionsForStep, sha256Hex,
   validateNewExploreCandidate, type EditLogEntry,
 } from "@rift/contracts";
 import type { ExplorationCost } from "./budget.js";
 import type {
   ExplorationDraftStep, ExplorationGapRecord,
 } from "./loop.js";
+import {
+  RECIPE_ID_PATTERN, isValidRecipeId, normalizeStepKey,
+} from "./step-key.js";
 
 export { diffCandidateEdits };
 export type { EditLogEntry };
@@ -91,10 +95,10 @@ export interface GenerateExploreCandidatesInput {
   scenarioAssertions?: string[];
   /** Existing recipe version per capability, for version bumping. */
   existingRecipeVersions?: Record<string, string>;
+  /** Scenario business rules persisted onto matching write steps. */
+  businessRules?: BusinessRule[];
   now?: () => Date;
 }
-
-const DYNAMIC_ANCHOR = /(\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d+(\.\d+)?\s*(%|元|¥|\$)|共\s*\d+\s*[件个条]|ORD[-_]\w+)/;
 
 function bumpMinor(version: string | undefined): string {
   if (!version) return "1.0.0";
@@ -105,6 +109,12 @@ function bumpMinor(version: string | undefined): string {
 
 function slug(id: string): string {
   return id.replace(/[^a-z0-9]+/gi, "-").replace(/^-+|-+$/g, "").toLowerCase();
+}
+
+/** Keep a project identifier when it already matches the recipe
+ *  schema; otherwise sanitize it the same way as step keys. */
+function schemaRecipeId(raw: string, fallback: string): string {
+  return isValidRecipeId(raw) ? raw : normalizeStepKey(raw, fallback);
 }
 
 /** Strict project ID rule for model-generated assertion contract ids
@@ -141,22 +151,43 @@ export function pendingAssertionContractFile(
 
 /** Quality-first locator ordering (RFC §4.1): role_name exact first,
  *  then test_id, scope_semantic, adapter_native; duplicates dropped.
- *  Quantity is not forced — one valid candidate beats two poor ones. */
+ *  Quantity is not forced — one valid candidate beats two poor ones.
+ *  When exploration recorded the locator that actually resolved, that
+ *  locator is persisted first and fallbacks known to be ambiguous or
+ *  to point at a different element are dropped. Steps that supplied
+ *  their own scope and no resolved locator keep the quality-first
+ *  order. */
 function orderLocators(
   step: ExplorationDraftStep,
 ): SemanticStep["locator_candidates"] {
   const rank: Record<string, number> = {
     role_name: 0, test_id: 1, scope_semantic: 2, adapter_native: 3,
   };
+  const resolvedKey = step.resolvedLocator
+    ? canonicalize(step.resolvedLocator) : undefined;
+  const rejected = new Set(
+    (step.rejectedLocators ?? [])
+      .map((c) => canonicalize(c))
+      .filter((key) => key !== resolvedKey));
   const seen = new Set<string>();
-  return [...step.locatorCandidates]
-    .sort((a, b) => (rank[a.strategy] ?? 9) - (rank[b.strategy] ?? 9))
+  const pool = [
+    ...(step.resolvedLocator ? [step.resolvedLocator] : []),
+    ...step.locatorCandidates,
+  ];
+  const ordered = pool
     .filter((c) => {
       const key = canonicalize(c);
-      if (seen.has(key)) return false;
+      if (rejected.has(key) || seen.has(key)) return false;
       seen.add(key);
       return true;
-    });
+    })
+    .sort((a, b) => (rank[a.strategy] ?? 9) - (rank[b.strategy] ?? 9));
+  if (!step.resolvedLocator) return ordered;
+  const resolved = step.resolvedLocator;
+  return [
+    resolved,
+    ...ordered.filter((c) => canonicalize(c) !== resolvedKey),
+  ];
 }
 
 export function generateExploreCandidates(
@@ -204,12 +235,16 @@ export function generateExploreCandidates(
   ])];
   const results: GeneratedExploreCandidate[] = [];
 
-  for (const capabilityId of capabilities) {
-    const steps = byCapability.get(capabilityId) ?? [];
+  for (const rawCapabilityId of capabilities) {
+    const capabilityId = schemaRecipeId(
+      rawCapabilityId, "explore.capability");
+    const steps = byCapability.get(rawCapabilityId) ?? [];
     const unresolved: string[] = [];
     const semanticSteps: SemanticStep[] = [];
     const pendingById = new Map<string, PendingAssertionContract>();
     const referencedAssertions = new Set<string>();
+    const usedStepKeys = new Set<string>();
+    const emittedKeyByDraft = new Map<ExplorationDraftStep, string>();
 
     for (const step of steps) {
       // Incomplete or unsafe steps stay gaps, never Recipe (option B).
@@ -229,9 +264,24 @@ export function generateExploreCandidates(
           "no assertionContracts referenced (recipe schema requires at least one step assertion)");
       }
       for (const loc of locators) {
-        if (loc.name && DYNAMIC_ANCHOR.test(loc.name)
-          && !loc.business_anchor) {
-          problems.push(`dynamic-value anchor "${loc.name}" (RFC §4.2)`);
+        const declared = Boolean(loc.business_anchor);
+        if (loc.name) {
+          const checked = checkLocatorAnchor(loc.name, {
+            kind: "name", businessAnchor: declared,
+          });
+          if (!checked.ok) {
+            problems.push(`dynamic-value anchor "${loc.name}" (RFC §4.2)`);
+          }
+        }
+        if (loc.description) {
+          const checked = checkLocatorAnchor(loc.description, {
+            kind: loc.strategy === "scope_semantic" ? "description" : "name",
+            businessAnchor: declared,
+          });
+          if (!checked.ok) {
+            problems.push(
+              `dynamic-value anchor "${loc.description}" (RFC §4.2)`);
+          }
         }
       }
       if (step.action.kind === "fill"
@@ -273,28 +323,6 @@ export function generateExploreCandidates(
           contract: id,
         };
       });
-      // Evidence extraction (Step 5): a step referencing a pending
-      // assertion contract must extract its required evidence fields
-      // after acting, or verify/regression can only fail on missing
-      // evidence. Convention, visible in the candidate diff for human
-      // review: field `refund_status` is read from test_id
-      // `refund-status`. A scenario assertion_specs extract mapping is
-      // an explicit human-declared alternative for real apps without
-      // data-testids (e.g. role_name heading extraction). Existing
-      // contracts keep their established extraction in reused recipes
-      // (not re-derived).
-      const extract: Record<string, LocatorCandidate> = {};
-      for (const id of step.assertionContracts) {
-        const pending = pendingById.get(id);
-        if (!pending) continue;
-        const declared = input.assertionSpecs?.[id]?.extract;
-        for (const field of pending.contract.evidence.required) {
-          const declaredLocator = declared?.[field];
-          extract[field] = declaredLocator
-            ? { ...declaredLocator }
-            : { strategy: "test_id", value: field.replaceAll("_", "-") };
-        }
-      }
       const action: SemanticStep["action"] = {
         kind: step.action.kind === "observe"
           ? "wait_visible" : step.action.kind,
@@ -302,13 +330,32 @@ export function generateExploreCandidates(
         ...(step.action.key ? { key: step.action.key } : {}),
         ...(step.action.kind === "fill" && step.input?.valueRef
           ? { value_from: { secret: step.input.valueRef } } : {}),
-        ...(Object.keys(extract).length > 0 ? { extract } : {}),
       };
+      const generatedKey = normalizeStepKey(
+        `${capabilityId}.${step.action.kind}.${semanticSteps.length + 1}`,
+        `explore.step.${semanticSteps.length + 1}`,
+      );
+      let stepKey = normalizeStepKey(step.stepKey, generatedKey);
+      if (usedStepKeys.has(stepKey)) {
+        stepKey = normalizeStepKey(
+          `${stepKey}.${semanticSteps.length + 1}`, generatedKey);
+      }
+      usedStepKeys.add(stepKey);
+      emittedKeyByDraft.set(step, stepKey);
+      const businessPreconditions = preconditionsForStep(input.businessRules, {
+        kind: step.action.kind,
+        ...(step.semantic.accessible_name
+          ? { accessibleName: step.semantic.accessible_name } : {}),
+        role: step.semantic.role,
+        stepKey,
+      });
       semanticSteps.push({
-        step_key: step.stepKey,
+        step_key: stepKey,
         scope: step.scope,
         semantic: step.semantic,
         locator_candidates: locators,
+        ...(businessPreconditions.length
+          ? { business_preconditions: businessPreconditions } : {}),
         ...(step.scope.container
           ? {
               disambiguation: {
@@ -322,24 +369,26 @@ export function generateExploreCandidates(
         assertions,
         provenance: {
           discovered_by: "explorer",
-          source_scenario: input.scenarioId,
+          source_scenario: schemaRecipeId(
+            input.scenarioId, "explore.scenario"),
           first_seen: generatedAt,
         },
       });
     }
 
     for (const gap of input.gapRecords) {
-      if (gap.gap === capabilityId) {
+      if (gap.gap === rawCapabilityId || gap.gap === capabilityId) {
         unresolved.push(`${gap.gap}: ${gap.reason}`);
       }
     }
     // Generator-side completion validation (PR #11 P1-3): terminal
     // status and caller gapRecords are not trusted — an explored
     // gap without an explicit completion signal is unresolved.
-    if (!completedGaps.has(capabilityId)
-      && !unresolved.some((u) => u.startsWith(`${capabilityId}:`))) {
+    if (!completedGaps.has(rawCapabilityId)
+      && !unresolved.some((u) => u.startsWith(`${rawCapabilityId}:`)
+        || u.startsWith(`${capabilityId}:`))) {
       unresolved.push(
-        `${capabilityId}: exploration did not complete this gap`
+        `${rawCapabilityId}: exploration did not complete this gap`
         + (input.explorationStatus
           ? ` (terminal status: ${input.explorationStatus})` : "")
         + "; partial draft steps do not make a complete candidate");
@@ -354,27 +403,76 @@ export function generateExploreCandidates(
       unresolved.push(
         `${capabilityId}: exploration produced no complete steps`);
     }
+    // Bind final-page evidence extraction to the completing step only
+    // so an early navigation step does not poll for evidence that
+    // exists only after the gap is finished.
+    if (semanticSteps.length > 0
+      && (completedGaps.has(rawCapabilityId)
+        || steps.some((step) => step.completesGap))) {
+      const completingDraft = [...steps].reverse()
+        .find((step) => step.completesGap);
+      const completingKey = (completingDraft
+        ? emittedKeyByDraft.get(completingDraft) : undefined)
+        ?? semanticSteps[semanticSteps.length - 1]?.step_key;
+      const completing = semanticSteps.find((step) =>
+        step.step_key === completingKey)
+        ?? semanticSteps[semanticSteps.length - 1];
+      if (completing) {
+        const extract: Record<string, LocatorCandidate> = {};
+        for (const id of referencedAssertions) {
+          const pending = pendingById.get(id);
+          if (!pending) continue;
+          const declared = input.assertionSpecs?.[id]?.extract;
+          for (const field of pending.contract.evidence.required) {
+            const declaredLocator = declared?.[field];
+            extract[field] = declaredLocator
+              ? { ...declaredLocator }
+              : { strategy: "test_id", value: field.replaceAll("_", "-") };
+          }
+        }
+        if (Object.keys(extract).length > 0) {
+          completing.action = {
+            ...(completing.action ?? { kind: "click" }),
+            extract,
+          };
+        }
+      }
+    }
     for (const id of unreferencedAssertionSpecs) {
       unresolved.push(
         `scenario assertion_specs declares "${id}" but no explored step `
         + "references it; exploration must reference declared assertion contracts");
     }
 
+    const recipeId = schemaRecipeId(
+      `${capabilityId}.web`, `${capabilityId}.web`);
+    for (const emitted of semanticSteps) {
+      if (!RECIPE_ID_PATTERN.test(emitted.step_key)) {
+        throw new Error(
+          `generated candidate step_key ${JSON.stringify(emitted.step_key)} `
+          + `fails recipe schema pattern ${RECIPE_ID_PATTERN}`);
+      }
+    }
     const recipe: Recipe = {
-      id: `${capabilityId}.web`,
+      id: recipeId,
       capabilityId,
       platform: "web",
       adapter: "web.agent-browser",
-      version: bumpMinor(input.existingRecipeVersions?.[capabilityId]),
+      version: bumpMinor(
+        input.existingRecipeVersions?.[rawCapabilityId]
+        ?? input.existingRecipeVersions?.[capabilityId]),
       lifecycle: "UNVERIFIED",
       health: "HEALTHY",
       steps: semanticSteps,
       provenance: { source: "explorer", createdAt: generatedAt },
     };
+    const candidateIdForPending = schemaRecipeId(
+      `${slug(capabilityId)}-explore-${slug(input.explorationId)}`,
+      "explore.candidate");
     const candidate: Candidate = {
-      id: `${slug(capabilityId)}-explore-${slug(input.explorationId)}`,
+      id: candidateIdForPending,
       kind: "new",
-      scenario: input.scenarioId,
+      scenario: schemaRecipeId(input.scenarioId, "explore.scenario"),
       assertions: [...new Set([
         ...(input.scenarioAssertions ?? []), ...referencedAssertions,
       ])],
@@ -411,8 +509,7 @@ export function generateExploreCandidates(
                 (p) => ({
                   id: p.contract.id,
                   file: pendingAssertionContractFile(
-                    `${slug(capabilityId)}-explore-${slug(input.explorationId)}`,
-                    p.contract.id),
+                    candidateIdForPending, p.contract.id),
                   sha256: p.sha256,
                 })),
             }
@@ -662,6 +759,11 @@ export function confirmExploreCandidate(
         `candidate step "${step.step_key}" has no assertions; recipe `
         + "schema requires at least one assertion per step");
     }
+    if (!isValidRecipeId(step.step_key)) {
+      throw new Error(
+        `candidate step_key ${JSON.stringify(step.step_key)} must match `
+        + `${RECIPE_ID_PATTERN} (recipe schema)`);
+    }
   }
   const editLog = diffCandidateEdits(
     snapshot.candidate, candidate, options.by, options.at);
@@ -734,6 +836,11 @@ export function checkExploreVerifyPrecheck(
       errors.push(
         `candidate step "${step.step_key}" has no assertions; recipe `
         + "schema requires at least one assertion per step");
+    }
+    if (!isValidRecipeId(step.step_key)) {
+      errors.push(
+        `candidate step_key ${JSON.stringify(step.step_key)} must match `
+        + `${RECIPE_ID_PATTERN} (recipe schema)`);
     }
   }
   const unrecorded = unrecordedUnresolvedGaps(candidate);

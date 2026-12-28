@@ -1,0 +1,11 @@
+id: catalog.open
+name: Open catalog
+purpose: Open the hosted catalog listing
+tags: [catalog, read]
+preconditions: []
+postconditions: [catalog_listed]
+assertionContracts: [catalog.listed]
+implementations:
+  - recipeId: catalog.open.web
+    platform: web
+    adapter: web.agent-browser

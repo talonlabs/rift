@@ -218,3 +218,34 @@ export function evaluateAssertions(
 ): AssertionResult[] {
   return contracts.map((c) => evaluateAssertion(c, ctx));
 }
+
+/**
+ * Gap-completion helper (v0.2 PR 7). Every declared contract must
+ * pass. Missing evidence fails closed — an unevidenced business
+ * result is not a pass, and the proposer is never shown selectors.
+ */
+export function businessAssertionsHold(
+  contracts: AssertionContract[], ctx: AssertionContext,
+): {
+  ok: boolean;
+  missingEvidence: string[];
+  failed: string[];
+  results: AssertionResult[];
+} {
+  const results = evaluateAssertions(contracts, ctx);
+  const missingEvidence = [...new Set(
+    results.flatMap((result) => result.missingEvidence))];
+  const failed = results
+    .filter((result) => result.status !== "PASSED")
+    .map((result) => result.id);
+  return {
+    ok: contracts.length > 0 && failed.length === 0,
+    missingEvidence,
+    failed,
+    results,
+  };
+}
+
+export {
+  evaluateBusinessPreconditions, PRECONDITION_FAILED,
+} from "@rift/contracts";

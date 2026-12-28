@@ -1,0 +1,40 @@
+schemaVersion: "0.1"
+project:
+  name: public-catalog
+  description: "Read-only RIFT fixture project for a catalog without data-testid"
+framework:
+  version: "0.1.0"
+  ai:
+    enabled: false
+runners:
+  - web
+lifecycle:
+  passesToTested: 1
+  passesToStable: 2
+  agingDays: 14
+regression:
+  llm: false
+  failOnUnknown: true
+evolution:
+  autoPromote: false
+  requireIndependentVerification: true
+  preserveStableVersions: true
+environments:
+  local:
+    baseUrl: http://127.0.0.1:4175/
+    exploration:
+      allowed: true
+      policy:
+        deny_terms:
+          - "Add to basket"
+          - "Checkout"
+        write_terms:
+          - "Add to basket"
+        read_terms:
+          - "A Light in the Attic"
+          - "Back to catalog"
+        read_roles:
+          - "link"
+        read_paths:
+          - "/"
+          - "/book.html?id=light"

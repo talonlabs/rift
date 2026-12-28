@@ -1,195 +1,324 @@
 # Release checklist — `@talonlabs/rift`
 
-RIFT is distributed as the public npm package
-[`@talonlabs/rift`](https://www.npmjs.com/package/@talonlabs/rift), with source
-and release notes in [GitHub Releases for `talonlabs/rift`](https://github.com/talonlabs/rift/releases).
-The installed CLI binary is `rift`.
+Status: **preparation only — NOT published.** Publishing to npm and making the
+GitHub repository public are decisions for the repository owner (maintainer). Do not
+run publish commands until those decisions are recorded.
 
-Historical note: before the move to Talon Labs, the CLI was published as `@riftqa/cli@0.1.0`; use `@talonlabs/rift` for all current installations and releases.
+## v0.2.0 cut (2026-12-28) — not published
 
-## Current release
+This tree aligns the published CLI and workspace package versions at
+`0.2.0`. The 2026-12-24 audit below remains a historical record of the
+`0.1.0` preparation. Publication steps in this checklist stay future
+manual maintainer work and were not performed for `0.2.0`: no npm
+publish, no git tag, and no GitHub Release. Do not publish `apps/cli/`
+directly. `scripts/build-cli-package.mjs` writes the generated manifest
+version from `apps/cli/package.json` at pack time.
 
-| Item | Published value |
-| --- | --- |
-| npm package | [`@talonlabs/rift@0.1.0`](https://www.npmjs.com/package/@talonlabs/rift/v/0.1.0), `latest`, published 2026-12-27 |
-| GitHub Release | [`v0.1.0`](https://github.com/talonlabs/rift/releases/tag/v0.1.0), published 2026-12-27 |
-| Release commit | [`dccef91`](https://github.com/talonlabs/rift/commit/dccef91ce24dc58f44ef7c1fec5a5e9b3ef1e06e) |
-| License | MIT |
-| Runtime | Node.js >= 20; no runtime dependencies |
+Versions aligned for this cut:
 
-Published npm versions are immutable. Do not republish `0.1.0`; use a new
-version for the next release.
+- root `package.json` `0.2.0`
+- `apps/cli/package.json` `0.2.0`
+- `apps/cli/src/lib/version.ts` `0.2.0`
+- workspace `packages/*/package.json` `0.2.0`
 
-### Published package verification
+`COMPILER_VERSION` and `ADAPTER_VERSION` stay `0.1.0`. They are plan
+metadata, not the published package version. Live acceptance for the
+cut is [`docs/acceptance/v0.2-live-benchmark.md`](acceptance/v0.2-live-benchmark.md).
+It is a cross-commit family record, not a same-commit 14/14.
 
-Verified anonymously against the public npm registry on 2026-12-28:
+The publishable package was renamed from `@rift/cli` to `@talonlabs/rift`;
+repository/homepage/bugs URLs point at `https://github.com/talonlabs/rift`.
+Historical audit commands below that mention `@rift/cli` record the
+pre-migration name check and are left as written.
 
-- Tarball: <https://registry.npmjs.org/@talonlabs/rift/-/rift-0.1.0.tgz>
-- Size: 268,700 bytes; 71 files.
-- SHA-256: `f3a319439ba6f4ded1198fd1c24a85a2bf2d7bd189bdcd48f28f98aec138c5b0`
-- npm integrity:
-  `sha512-cTQm3ka2jEUJngqiJhzXDqwXhp3Q72YV6R5e1EzvnOyEGdoeQ7b71988HPCHCFYU3xmYWcS2bIZ5hy232lM+MQ==`
-- The downloaded tarball matches the registry's SHA-1 and SHA-512 integrity values.
-- `npx --yes @talonlabs/rift@0.1.0 --version` → `0.1.0`.
-- `npx --yes @talonlabs/rift@0.1.0 doctor --json` → exit 0, `ok: true`.
-- `npx --yes @talonlabs/rift@0.1.0 demo` → exit 0, completed in 7,554 ms,
-  with 3/3 zero-LLM regressions.
-- `npx --yes @talonlabs/rift@0.1.0 validate rift-demo --quiet` → `Validation PASSED`.
+## Current readiness audit (2026-12-24)
 
-The built-in demo uses a scripted fake provider and a fake agent-browser.
-It verifies the offline pipeline and is not evidence of real-provider or
-real-browser exploration.
+### Package identity and versions
 
-## Preparing a future release
+- npm package: `@talonlabs/rift` (formerly prepared as `@rift/cli`), version
+  `0.1.0`, bin `rift` → `dist/rift.mjs`, `publishConfig.access: "public"`.
+- Publish artifact: **generated** directory `apps/cli/dist/package` (or the
+  packed tarball `apps/cli/dist/talonlabs-rift-0.1.0.tgz`); **never publish
+  `apps/cli/` directly** — its `package.json` is `private: true` and uses
+  `workspace:*` dependencies.
+- Versions aligned at audit time: root `package.json` `0.1.0`,
+  `apps/cli/package.json` `0.1.0`, `apps/cli/src/lib/version.ts` `0.1.0`.
+- Generated package manifest: `license: MIT`, `bin: { "rift": "dist/rift.mjs" }`,
+  `engines: { node: ">=20" }`, **no runtime dependencies** (all workspace
+  packages + `yaml` are bundled into `dist/rift.mjs`), repository/homepage/bugs
+  fields point at the repository URL (see `README.md` / package metadata).
+- Repository visibility at audit time: **PRIVATE**
+  (`gh repo view --json visibility`). npm metadata and README links point at
+  the GitHub repository; maintainer must decide whether the repository becomes public
+  before/with the npm release so package links work for consumers.
+- LICENSE: root `LICENSE` is MIT (Copyright (c) 2026 RIFT contributors),
+  SHA-256 `fc0677d6deb902fc942a4e2cde24f9646a7595714e81bb7cdedca47b1a10157a`.
+  The packed tarball contains a byte-identical `package/LICENSE`.
 
-The commands below use `X.Y.Z` as a placeholder for the new version. Set it
-once in the release shell, for example `export VERSION=0.1.1`, and create a
-temporary directory with `export TMP="$(mktemp -d)"`.
+### Package-name availability check (read-only; no publish)
 
-### 1. Version and preflight
+Checked on 2026-12-24 local time (UTC `2026-12-23T23:07Z`):
 
-- [ ] Obtain maintainer approval for the release and its timing.
-- [ ] Start from an up-to-date, clean `main` in
-  [`talonlabs/rift`](https://github.com/talonlabs/rift).
-- [ ] Choose a version that has not been published to npm or tagged on GitHub.
-  Update the root `package.json`, `apps/cli/package.json`, and
-  `apps/cli/src/lib/version.ts` together, along with `CHANGELOG.md` and any
-  pinned version examples in the README.
-- [ ] Merge the release preparation through a pull request and confirm that
-  [CI](https://github.com/talonlabs/rift/actions/workflows/ci.yml) passes on
-  the resulting `main` commit.
-- [ ] Run the checks locally:
+```text
+$ npm view @rift/cli name version
+npm error code E404
+npm error 404 Not Found - GET https://registry.npmjs.org/@rift%2fcli - Not found
+(exit 1)
 
-```bash
-pnpm install --frozen-lockfile
-pnpm lint
-pnpm build
-pnpm typecheck
-pnpm test
-pnpm demo "$TMP/source-demo"
+$ curl -sS -o /tmp/npm-rift-cli-registry.json -w "registry-http=%{http_code}\n" \
+    https://registry.npmjs.org/@rift%2fcli
+registry-http=404
+{"error":"Not found"}
+
+$ npm whoami
+npm error code ENEEDAUTH ... need auth
 ```
 
-Confirm that the build prints `✓ packaged @talonlabs/rift@X.Y.Z` and that the
-demo exits successfully with its fake-tested labels and 3/3 zero-LLM regressions.
+Interpretation and caveats:
 
-### 2. Build and audit the package
+- The public npm registry had no package at `@rift/cli` at that time.
+- A 404 **does not reserve the name** and **does not prove** that the
+  publisher's npm account owns or can publish to the `@rift` scope. After
+  `npm login`, confirm scope access (for example `npm access list packages
+  @rift` / `npm org ls rift` as applicable to the account), or choose a
+  fallback name — that is a maintainer decision and would require updating
+  `scripts/build-cli-package.mjs` plus all package-name references.
+- No authenticated npm state exists on this machine (`ENEEDAUTH`), and no
+  publish, login, or registry write was performed during this audit.
+
+### `files` field and tarball audit
+
+Generated manifest (`apps/cli/dist/package/package.json`) after the
+`@talonlabs/rift` rename:
+
+```json
+{
+  "name": "@talonlabs/rift",
+  "version": "0.1.0",
+  "license": "MIT",
+  "type": "module",
+  "bin": { "rift": "dist/rift.mjs" },
+  "files": ["dist", "templates", "assets", "README.md", "LICENSE"],
+  "engines": { "node": ">=20" },
+  "publishConfig": { "access": "public" }
+}
+```
+
+`pnpm pack:cli` artifact audit (2026-12-24; pre-rename tarball name
+`rift-cli-0.1.0.tgz`; post-rename expect `talonlabs-rift-0.1.0.tgz`):
+
+- Tarball `rift-cli-0.1.0.tgz`: **267,942 bytes**, npm reports 267.9 kB /
+  71 files; SHA-256
+  `7fdc63867c33be08dc7676403977c0b1481dd945c944bb03b86abe807843a800`.
+- Uncompressed `dist/rift.mjs`: 1,163,887 bytes, executable mode
+  (`-rwxr-xr-x`), no runtime dependencies.
+- Tarball top-level contents: `package.json` (1), `README.md` (1), `LICENSE`
+  (1), `dist/` (1), `templates/` (16), `assets/` (51).
+- Required assets present: `templates/default/rift.yaml`,
+  `assets/demo-shop/{serve.mjs,index.html,app.js}`,
+  `assets/demo-shop/step5/{checkout.refund.yaml,order.request_refund.yaml}`,
+  `assets/fixtures/fake-agent-browser.mjs`.
+- Audit exclusions passed: no `src/`, `tests/`, `node_modules/`, `.git/`,
+  `.env*`, `.rift/` runtime evidence, `evidence/*.json`, or `.map` files in the
+  tarball; secret-pattern scan found no credential-shaped strings.
+- 12 `.gitkeep` placeholder files from the template/demo directories are
+  intentionally included; they contain no data.
+- `package/README.md` is byte-identical to `apps/cli/README.md`; the package
+  README documents install once published plus the local tarball path.
+- Publish keywords do not include `playwright`; runtime browser adapter is
+  `agent-browser`.
+
+### Local tarball install + demo verification (2026-12-24)
 
 ```bash
 pnpm pack:cli
-TARBALL="$PWD/apps/cli/dist/talonlabs-rift-$VERSION.tgz"
-tar -tzf "$TARBALL"
-sha256sum "$TARBALL"
-```
-
-- [ ] Inspect the generated `apps/cli/dist/package/package.json`:
-  - `name` is `@talonlabs/rift` and `version` matches the release.
-  - `bin.rift` is `dist/rift.mjs`, and that file is executable.
-  - `license` is `MIT`, `engines.node` is `>=20`, and
-    `publishConfig.access` is `public`.
-  - Repository, homepage, and issue URLs point to `talonlabs/rift`.
-  - There are no runtime dependencies; workspace packages are bundled.
-- [ ] Confirm the tarball contains the README, MIT license, templates,
-  demo-shop assets, and demo fixtures.
-- [ ] Confirm the tarball excludes source files, tests, `node_modules`,
-  Git metadata, environment files, credentials, runtime evidence, and source maps.
-- [ ] Record the tarball size and SHA-256. If rebuilding changes the archive
-  hash, compare the file list, manifest, and extracted `dist/rift.mjs`;
-  archive metadata can differ between operating systems and npm versions.
-
-Install the audited tarball into a fresh prefix and test it outside the repository:
-
-```bash
-npm install --global --prefix "$TMP/prefix" "$TARBALL" --no-audit --no-fund
-cd "$TMP"
+npm install --global --prefix "$TMP/prefix" \
+  "$PWD/apps/cli/dist/talonlabs-rift-0.1.0.tgz"
+cd "$TMP"                        # unrelated cwd, outside the repository
 export PATH="$TMP/prefix/bin:$PATH"
-rift --version
-rift doctor --json
-rift demo "$TMP/local-demo"
-rift validate "$TMP/local-demo" --quiet
-rift doctor --project "$TMP/local-demo" --json
-rift init "$TMP/my-tests" --name my-project
-rift validate "$TMP/my-tests" --quiet
+rift --version                   # 0.1.0
+rift doctor --json               # exit 0, ok=true (k6 optional warning, no project)
+rift demo "$TMP/demo"            # exit 0, wall 21.71 s
+rift validate "$TMP/demo" --quiet   # Validation PASSED
+rift doctor --project "$TMP/demo" --json  # exit 0, ok=true
 ```
 
-Return to the repository root before continuing.
+(The 2026-12-24 recorded smoke used the pre-rename tarball name
+`rift-cli-0.1.0.tgz`; re-run with `talonlabs-rift-0.1.0.tgz` before publish.)
 
-### 3. Publish to npm
+Observed:
 
-- [ ] Confirm that the publishing account has access to the `talonlabs` npm
-  organization and that two-factor authentication is enabled. Keep credentials
-  in the npm credential store; never put them in the repository or release notes.
+- `rift demo` completed in **21,316 ms** (wall 21.71 s), exit 0, labels
+  `FAKE scripted provider + FAKE agent-browser fixture — offline pipeline
+  walkthrough, NOT real-provider/real-browser evidence`.
+- Candidate `order-request-refund-explore-exp-20261224051638`, canonical
+  SHA-256
+  `e79ca64204c6e122b163b6b8efe86bf42e6225786dce9b0cb4ae532da8837b96`,
+  lifecycle `TESTED`; G4/G6/G1/G2 passed and promoted recipe
+  `order.request_refund.web@1.0.0`; 3/3 zero-LLM regressions passed.
+- Evidence indexes:
+  - `demo-regression-1.json` SHA-256
+    `846e690319dc84996e55e277aa9525847a953c0b5b77d33e80d64d88d07c1fc6`
+  - `demo-regression-2.json` SHA-256
+    `fda40227932fc9d18d1853c4cb50e6352ca6d83eb6a82bc36c41218fb96c1d4e`
+  - `demo-regression-3.json` SHA-256
+    `364704b82bbe1abdbcc0f60dde1a99b9aaa86c5c58ea4074fca7cf127a4d278e`
+  - `demo-summary.json` SHA-256
+    `1b205720e75d284ff7ff8373eb5f31654d377432777b22a9c6cb2f54c1c0b657`
+- Post-demo `rift doctor --project ... --json`: `ok: true` with
+  `project:ok`, `project-assets:ok`, `provider:warn` (demo fake provider config
+  disabled after run; `k6` optional warning).
+- This confirms the packaged tarball installs and runs the full offline
+  fake-tested loop from an unrelated directory. It says nothing about npm
+  registry delivery (not published) or real-provider/real-browser behavior.
 
-```bash
-npm login --registry=https://registry.npmjs.org/
-npm whoami --registry=https://registry.npmjs.org/
-npm org ls talonlabs --registry=https://registry.npmjs.org/
-```
+### Public-readiness sweep and desensitization (2026-12-24)
 
-- [ ] Run a dry run against the audited tarball, then publish that same tarball
-  after approval:
+A desensitization pass replaced personal email addresses, operator-local
+machine/workdir paths, local usernames, and internal role/task references in
+tracked docs and examples with neutral placeholders (`<local-path>`,
+`<repo-root>`, `maintainer`, `operator`). Audit results after the pass:
 
-```bash
-npm publish --dry-run "$TARBALL" --access public --registry=https://registry.npmjs.org/
-npm publish "$TARBALL" --access public --registry=https://registry.npmjs.org/
-```
+- **LICENSE / CONTRIBUTING / SECURITY**
+  - `LICENSE` present (MIT; also byte-identical in the npm tarball).
+  - `CONTRIBUTING.md` present (includes commit-identity guidance for GitHub
+    noreply email).
+  - `SECURITY.md` **was missing**; added a draft security policy using GitHub
+    private vulnerability reporting (no personal contact details). Before
+    public visibility, enable **Private vulnerability reporting** in GitHub
+    repository settings.
+- **Secrets / tokens**
+  - Current working tree and all 203 commits/all refs scanned for private keys,
+    GitHub/npm/Slack/AWS token shapes, long `sk-…` keys and long Bearer
+    tokens: **no real secrets found**. No `.env`, private-key, or credential
+    files are tracked.
+  - Short `sk-…` strings occur only as explicit test fixtures/negative-test
+    inputs (`sk-configure-secret-123456`, `sk-proj-lowercase123`,
+    `sk-super-secret-value`, `sk-test-not-real`). Tracked scripts/docs use
+    fixture credentials (`demo-user` / `demo-pass`, `demo-token-001`,
+    `rift@example.com` / `rift-conduit-pass`, `fake-key-not-a-secret`) and
+    secret-reference env placeholders; the local provider env file is
+    referenced only via `<local-path>/step5.env` and never committed.
+  - Caveat: pattern scanning is not a proof of absence. Enable GitHub secret
+    scanning/push protection and optionally run `gitleaks` before public
+    visibility.
+- **Company-internal / personal references**
+  - No explicit company names or `confidential` / `proprietary` markers found.
+  - Working-tree personal email/local path/username references were replaced
+    with neutral placeholders; the working tree retains no operator email,
+    absolute user-home or private temporary-directory paths, or operator
+    username.
+  - **Residual public-exposure considerations:**
+    - Repository/package metadata URLs and README clone commands now use
+      `talonlabs/rift` (replacing earlier `<neutral-org>/rift` placeholders).
+      Email-shaped strings remaining in fixtures/tests use `@example.com`
+      only and are not personal addresses.
+    - Git history still contains a historical author name and personal email
+      address; it was **not** rewritten in this task (see options below).
+    - Making the repository public would also expose commit/PR/issue metadata
+      and many branches, including internal review/process context. Decide
+      whether to clean/close/accept those before public visibility.
+- **Documentation inconsistency (resolved in launch prep):**
+  - `docs/status.md` previously said "no third-party site has been explored"
+    although a hosted Sauce Demo attempt exists (failed closed, pending
+    review); it was reconciled during launch prep (Web row and explore
+    paragraph now reference the pending-review failure finding).
 
-Publish only the generated tarball. Do not publish `apps/cli/` directly:
-its workspace manifest is private and uses `workspace:*` dependencies.
+### Git history author email — options (decision: maintainer)
 
-### 4. Verify public npm access
+History (203 commits across refs) still contains a historical author name and
+personal email address. This task does **not** rewrite history. Options:
 
-From a directory outside the repository, use an empty npm configuration and a
-fresh cache so that existing credentials cannot mask restricted access:
+- **(a) Rewrite history with `git filter-repo`** to replace author/committer
+  emails with a GitHub noreply address, then force-push all refs.
+  - Pros: preserves commit messages/diffs and history shape.
+  - Cons: every commit SHA changes; PR refs/links and commit hashes recorded
+    in acceptance/evidence docs break or point to old objects; GitHub may
+    retain old PR/commit objects; all clones/remotes must be re-synced;
+    rollback risk if any branch is missed.
+- **(b) Squash-export to a fresh public repository** (clean commit(s), fresh
+  GitHub org/user with noreply identity; keep the current repo as a private
+  archive).
+  - Pros: no historical personal email/PR/issue/process exposure leaks; easy
+    to verify from scratch; avoids force-push fallout.
+  - Cons: loses commit/PR history and links; recorded commit hashes in
+    acceptance records no longer resolve in the new repo; update repo URLs.
+- **(c) Keep history and accept exposure.**
+  - Pros: zero migration effort; preserves all hashes/links.
+  - Cons: exposes the personal email in public commit metadata; conflicts
+    with the "no personal email exposure" decision.
 
-```bash
-(
-cd "$TMP"
-export npm_config_userconfig=/dev/null
-export npm_config_cache="$TMP/anonymous-npm-cache"
-export npm_config_registry=https://registry.npmjs.org/
+**Recommendation: (b) squash-export to a fresh public repository**, unless
+preserving full commit history is a hard requirement. It gives the strongest
+guarantee that no historical email/process context leaks because force-pushed
+GitHub repositories may still retain old PR/commit objects. If history must be
+preserved, choose (a) only after an all-refs mirror/audit and acceptance of
+broken hash references. The maintainer decides before public visibility.
 
-npm view "@talonlabs/rift@$VERSION" name version dist-tags dist.tarball dist.integrity
-npx --yes "@talonlabs/rift@$VERSION" --version
-npx --yes "@talonlabs/rift@$VERSION" doctor --json
-npx --yes "@talonlabs/rift@$VERSION" demo "$TMP/npm-demo"
-npx --yes "@talonlabs/rift@$VERSION" validate "$TMP/npm-demo" --quiet
-)
-```
+## Release checklist (maintainer-owned; execute only after explicit approval)
 
-- [ ] Confirm the registry version and `latest` tag, download the published
-  tarball, and compare its integrity with the registry metadata.
-- [ ] Confirm the demo exits successfully, retains its fake-tested labels,
-  and writes `demo-summary.json` and regression evidence.
+### 0. Decisions / prerequisites
 
-### 5. Create the GitHub Release
+- [ ] maintainer approves npm publishing and repository visibility/public timing.
+- [ ] Confirm `@talonlabs/rift` scope ownership/publish permission with the npm
+      account (or approve fallback name; update package manifest/docs if so).
+- [ ] Confirm npm account 2FA/publish method; keep tokens only in the local
+      environment/credential store, never in chat/files/repo.
+- [ ] Confirm release notes/version (`0.1.0` or next patch) and whether a git
+      tag/GitHub release is part of this publication.
 
-After npm verification, return to the repository root and check out the exact
-commit used to build the published package. Prepare release notes describing
-the changes, installation commands, and known limitations.
+### 1. Version and preflight (on clean `main` after PR merge)
 
-```bash
-git tag -a "v$VERSION" -m "RIFT v$VERSION"
-git push origin "v$VERSION"
-gh release create "v$VERSION" --repo talonlabs/rift \
-  --verify-tag --title "RIFT v$VERSION" --notes-file "$TMP/release-notes.md"
-```
+- [ ] Update version consistently: root `package.json`,
+      `apps/cli/package.json`, `apps/cli/src/lib/version.ts`,
+      `CHANGELOG.md` release heading and any docs quoting `0.1.0`.
+- [ ] `git status` clean; `pnpm install --frozen-lockfile`.
+- [ ] `pnpm lint`, `pnpm build`, `pnpm typecheck`, `pnpm test` → all exit 0.
+- [ ] `pnpm demo /tmp/rift-demo-check` → exit 0 with expected fake-tested
+      labels and 3/3 zero-LLM regressions.
 
-If the tag already exists, verify that it points to the released commit instead
-of moving it. Optionally attach the audited tarball to the GitHub Release.
+### 2. Build and audit the release artifact
 
-### 6. Post-release and rollback
+- [ ] `pnpm pack:cli` → `apps/cli/dist/talonlabs-rift-<version>.tgz`.
+- [ ] Audit tarball contents (`tar -tzf ...`), generated manifest, LICENSE,
+      README, executable `dist/rift.mjs`, absence of source/tests/secrets/
+      runtime evidence; record SHA-256.
+- [ ] Install tarball into a fresh prefix and run `rift --version`,
+      `rift doctor --json`, `rift demo`, `rift validate --quiet`, and
+      post-demo `rift doctor --project ... --json` from an unrelated cwd;
+      record output and evidence hashes.
 
-- [ ] Update this document, the README, and
-  [verification status](status.md) with the published version and verified evidence.
-- [ ] Record release verification in `docs/acceptance/` if additional evidence
-  should be retained.
-- [ ] If a release is broken, prefer deprecating it and publishing a fixed
-  patch version:
+### 3. Publish (only after step 0–2 approval)
 
-```bash
-npm deprecate "@talonlabs/rift@$VERSION" "<reason>" --registry=https://registry.npmjs.org/
-```
+- [ ] `npm login`; `npm whoami`; verify scope access.
+- [ ] Optional non-publishing check: `npm publish --dry-run ./apps/cli/dist/package --access public`
+      (verify file list/manifest; never publish from `apps/cli/`).
+- [ ] `npm publish ./apps/cli/dist/package --access public` (scoped packages
+      require `--access public`; complete 2FA if prompted).
+- [ ] Confirm `npm view @talonlabs/rift@<version> version dist.tarball` and
+      `npx --yes @talonlabs/rift@<version> --version`.
+- [ ] Fresh-cache install smoke: `npx --yes @talonlabs/rift@<version> demo /tmp/rift-npm-demo`
+      → exit 0, fake-tested labels, expected evidence files.
+- [ ] Post-publish docs PR: update README/"publishing pending" wording and
+      record registry evidence; keep evidence labels honest.
 
-Use `npm unpublish` only when necessary, within npm's policy and time limits,
-and only by a package owner. Update the corresponding GitHub Release notes to
-direct users to the fixed version.
+### 4. Post-release / rollback
+
+- [ ] Record release evidence in `docs/acceptance/` with registry version,
+      tarball SHA-256, install/demo output and date; mark acceptance only when
+      declared.
+- [ ] If a release is broken: prefer `npm deprecate @talonlabs/rift@<version>
+      "<reason>"` and publish a patch; use `npm unpublish` only within
+      registry policy/time limits and only by the package owner.
+- [ ] Update `docs/status.md` onboarding row only with real published/verified
+      evidence (not before).
+
+## Open decisions / notes for maintainer
+
+- Scope `@talonlabs`: ownership/publish permission must be confirmed after
+  `npm login` (`ENEEDAUTH` on the preparation machine). A prior 404 for the
+  old `@rift/cli` name is historical and is not a reservation of either name.
+- Repository metadata links to `https://github.com/talonlabs/rift`. Decide
+  whether the public repository must be live before publish or whether
+  metadata links are acceptable as-is until then.
+- No publish or repository-visibility change was made during this prep.

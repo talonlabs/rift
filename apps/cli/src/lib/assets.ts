@@ -34,6 +34,17 @@ export function templateDir(): string {
   ], "rift.yaml", "project template");
 }
 
+/** URL-init web template: `templates/web` in the repository, or
+ *  `templates/web` next to the bundled package entry. */
+export function webTemplateDir(): string {
+  const base = moduleBase();
+  return firstExisting([
+    resolve(base, "../templates/web"),
+    resolve(base, "../../templates/web"),
+    resolve(base, "../../../../templates/web"),
+  ], "README.md", "web project template");
+}
+
 /** Demo application + project assets: `examples/demo-shop` in the repository,
  *  or `assets/demo-shop` next to the bundled package entry. */
 export function demoShopDir(): string {

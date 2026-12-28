@@ -85,6 +85,17 @@ function estimateTextTokens(text: string): number {
   return tokens;
 }
 
+/** Sum estimated input tokens across a recorded sequence of provider
+ *  turns. Used to compare compact exploration history with a
+ *  full-history baseline (v0.2 PR 7). */
+export function estimateConversationInputTokens(
+  system: string,
+  turns: Array<Array<{ role: string; content: string }>>,
+): number {
+  return turns.reduce(
+    (sum, messages) => sum + estimateInputTokens(system, messages), 0);
+}
+
 export function estimateInputTokens(
   system: string,
   messages: Array<{ role: string; content: string }>,

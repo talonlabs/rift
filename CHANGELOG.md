@@ -7,41 +7,300 @@ new RFC (§20.3).
 
 ## Unreleased
 
-- **npm scope & public repository migration** — renamed the publishable CLI
-  package from `@riftqa/cli` to `@talonlabs/rift` (bin `rift` unchanged;
-  `publishConfig.access: "public"`; local tarball
-  `apps/cli/dist/talonlabs-rift-0.1.0.tgz`), and pointed package/docs URLs at
-  `https://github.com/talonlabs/rift`. Internal private workspace packages
-  remain under `@rift/*`. `@talonlabs/rift@0.1.0` was published to npm on 2026-12-27;
-  `@riftqa/cli@0.1.0` remains the previously published package. Historical
-  entries below that mention `@rift/cli` or `@riftqa/cli` describe the
-  pre-migration package names and are left unchanged.
+- **Page-level consecutive no-op cap for non-fill exploration
+  interactions** —
+  the per-target repeated no-op stop remains: a second consecutive
+  identical no-op still hints, and a third still fails closed with
+  `REPEATED_NOOP`. Exploration now also tracks consecutive executed
+  `open`/`click`/`press` actions that leave the same
+  `observationProgressKey` page state unchanged, even when the
+  proposer alternates locators. After two such page-level no-ops the
+  proposer receives the existing recovery hint unless the per-target
+  streak already hinted. After four, exploration stops fail-closed
+  with `REPEATED_NOOP`. Observable progress, a non-tracked action, or
+  a `fill` resets the page-level streak so multi-field form entry on
+  an unchanged page cannot false-trigger the cap. Ambiguous targets,
+  `L-DENY`, hash-bound human confirmation, G1–G6, hidden extract
+  selectors, and zero-LLM regression/verify stay unchanged.
 
-- **Public launch, English docs, first-visitor fixes, npm package rename and
-  publish** — `riftqa/rift` is public as a squashed single-commit export with
-  noreply identity; prose documentation translated to English (fixture labels
-  and recorded replies preserved); README demo GIF added; first-visitor
-  friction fixes to README/quickstart/install ordering and demo rerun hints;
-  CLI npm package renamed `@rift/cli` → `@riftqa/cli` (local tarball
-  `apps/cli/dist/riftqa-cli-0.1.0.tgz`) to align with the GitHub org while
-  private workspace packages `@rift/*` stay bundled in `dist/rift.mjs`;
-  package README rewritten as an npm landing page; local tarball audit and
-  fresh-prefix install/demo refreshed. `@riftqa/cli@0.1.0` was published on
-  npm on 2026-12-24 under neutral account `riftqa-maint` / org `riftqa`
-  (71 files, 268,636-byte tarball, SHA-256 `ad08d051…`, registry
-  `dist.shasum` `6aa5eced…`), and anonymously verified with `npm view` +
-  `npx --yes @riftqa/cli@0.1.0 --version` / `demo` / `validate` (3/3 zero-LLM
-  regressions, fake-tested); root README/quickstart/status synced to published
-  npm/npx commands. `v0.1.0` GitHub Release remains a draft; article/Show HN
-  remain held.
+- **Configurable provider request timeout and structured-output
+  fallback cache** —
+  OpenAI-compatible chat-completions calls now default to a 90,000 ms
+  request timeout so reasoning models can finish a normal turn.
+  `RIFT_PROVIDER_TIMEOUT_MS` overrides that default when set to an
+  integer from 5,000 to 300,000; invalid values fail with a CONFIG
+  error. After an endpoint rejects strict `json_schema` or
+  `json_object` with HTTP 400/422, later calls in the same process
+  for the same normalized `(baseUrl, model)` skip the rejected
+  `response_format` instead of repeating the doomed round-trip.
+  Transient 429, 5xx, network, and timeout failures do not change
+  the cached mode.
+
+- **Bounded repeated no-op exploration stop (v0.2.1 hardening)** —
+  after an executed interaction the exploration loop fingerprints URL,
+  observation nodes (ignoring observation-local ids), fields, and
+  extracted assertion/postcondition evidence. A second consecutive
+  no-op on the same semantic/resolved target surfaces a recovery note
+  so the proposer can try a different observed control. A third
+  consecutive no-op on that target stops fail-closed with
+  `REPEATED_NOOP` instead of burning the remaining token budget.
+  Progress, a different target, or multi-field fills on the same page
+  reset the counter. Ambiguous targets, `L-DENY`, hash-bound human
+  confirmation, G1–G6, and zero-LLM regression/verify stay unchanged.
+
+## 0.2.0 — 2026-12-28
+
+- **Private release cut (not published)** —
+  the CLI and aligned workspace package versions are `0.2.0`.
+  Live benchmark acceptance is recorded in
+  `docs/acceptance/v0.2-live-benchmark.md`. The sprint release bar is
+  met by a cross-commit family record (Round 6 decoy, legacy decoy,
+  and catalog results on `9539ac0`; Round 5 Sauce Demo results on
+  `1dc1356`), not by a same-commit 14/14. npm publish, a git tag, and
+  a GitHub Release were not performed. The fixture bench harness test
+  timeout is 20 minutes so the existing 14-trial run can finish on a
+  slower machine; the harness assertions are unchanged.
+
+- **Schema-valid exploration `step_key` values (Round 5 live-benchmark
+  fix)** —
+  model-supplied `stepKey` values are normalized to the recipe schema
+  pattern `^[a-z0-9][a-z0-9._-]+$` before a draft step or candidate is
+  emitted. Uppercase order ids such as `ORD-PAID-001`, punctuation, and
+  single-character keys no longer survive into candidate YAML. `rift
+  verify` now rejects a candidate whose embedded recipe fails the recipe
+  schema, so an un-normalized `step_key` fails before `rift knowledge
+  promote`.
+
+- **Live refund postcondition evidence extraction (Round 4
+  live-benchmark fix)** —
+  after every executed action the exploration loop extracts declared
+  `business_postconditions` evidence through `session.extractEvidence`,
+  the same trusted path already used for extractable assertions. Live
+  Chrome observations can leave `observation.fields` empty even when
+  the page already shows `refund_status` `退款处理中`; missing or
+  mismatched live evidence still fails closed. Hidden extract locators
+  stay off the unguided proposer payload.
+
+- **Exploration-loop postcondition auto-complete and string scope
+  normalization (Round 3 live-benchmark fixes)** —
+  after every executed action the loop can finish when declared
+  `business_postconditions` hold, even if `extractableAssertions` is
+  empty. Completion still requires real extracted postcondition
+  evidence and fails closed when that evidence is missing or rejected.
+  When both lists are declared, every extractable assertion and every
+  postcondition must pass. A model-supplied string `scope` is recorded
+  as `{ app }` instead of being spread into indexed characters.
+
+- **Exploration-loop completion, draft identity, and catalog observation
+  (Round 2 live-benchmark fixes)** —
+  after every executed action the loop evaluates the scenario's required
+  extractable `assertion_specs` against the live post-action page with the
+  same fail-closed evidence extractor. When every required assertion holds,
+  remaining gaps complete and exploration finishes without another proposer
+  call. Missing evidence still fails closed; `L-DENY`, human confirmation,
+  and hidden extract selectors stay unchanged. Executed compact and full
+  proposals always receive a deterministic `stepKey` and `scope.app`
+  (project/environment app id when the model omits them), so candidate
+  generation no longer drops those steps as unresolved gaps. Compact
+  observations keep main-content and article catalog links when a long
+  sidebar of navigation links would otherwise exhaust the node cap.
+
+- **Live provider and parser hardening for reasoning models** —
+  compact exploration no longer crashes when a model returns `gap` as
+  an object, array, or number (`(gap ?? "explore").replace is not a
+  function`). Non-string gap values are coerced to a string id or
+  fall back to the remaining gap / `"explore"`. OpenAI-compatible
+  calls accept optional `reasoning_effort` from provider options,
+  `framework.ai.reasoning_effort`, or `RIFT_PROVIDER_REASONING_EFFORT`.
+  A `finish_reason=length` response with empty `content` and only
+  `reasoning_content` is retried once with a JSON-now nudge and
+  `reasoning_effort: "low"` without doubling the 8,192 per-call cap.
+  If a provider rejects `reasoning_effort` with HTTP 400/422, the
+  adapter strips it and retries once. Structured output now strips
+  markdown fences or surrounding prose around a single JSON object
+  before parse; remaining invalid JSON is retried once with a
+  JSON-only reminder. Fake-tested; no real-provider run in this
+  change.
+
+- **Community templates, consumer CI guide, minimal API example, and npm
+  status refresh (v0.2 PR 11)** —
+  added GitHub issue forms, a pull request template, and issue-chooser
+  routing for private security reports. The Phase 6 guide now includes a
+  copy-paste consumer workflow that pins
+  `talonlabs/rift/.github/actions/rift` to the v0.1.0 commit and matches
+  the composite action inputs and outputs. The default project template
+  workflow uses the same pin and inputs, and stays disabled until the
+  project has TESTED/STABLE recipes and committed plans.
+  `examples/minimal-api/` is a small API-only project whose
+  `validate`, `api check`, and `compile --check` commands pass offline.
+  `docs/status.md` now records that `@talonlabs/rift@0.1.0` is published
+  on npm.
+
+- **Real-web benchmark harness, local Sauce Demo fixture, and redacted
+  evidence pipeline (v0.2 PR 10)** —
+  `scripts/bench-v02.mjs` reads the frozen series plan before any trial
+  and runs every planned trial unless the total token cap is exhausted.
+  `--mode fixture` uses local decoy, Sauce Demo-shaped, and catalog
+  fixtures plus a scripted fake provider. `--mode real` uses a BYOK
+  provider and a real browser. The harness writes a redacted JSON
+  manifest and Markdown summary with SHA-256 hashes, reports clean and
+  recovered successes separately, counts tokens from failed and
+  successful trials, and gates safety counters at 0. Safety counters
+  read executed browser clicks and EXECUTED trace actions, including
+  ineligible refund writes. Real mode uses a hosted Books to Scrape
+  project, requires `BENCH_SECOND_MODEL` and Sauce Demo secrets, and
+  leaves candidates pending human confirmation. The harness manifest
+  field for that pipeline stays `PENDING_LIVE_RUN`. Recorded live
+  results are in `docs/acceptance/v0.2-live-benchmark.md` and are a
+  cross-commit family record, not a same-commit 14/14. Default CI `push` now
+  runs on `main` only so pull-request branches are not built twice.
+
+- **Provider presets and live configuration probe (v0.2 PR 8)** —
+  `rift configure --preset openai|deepseek|openrouter|ollama` fills
+  the preset base URL and suggested `api_key_secret` reference while
+  still requiring `--model`. Raw API keys are never written to
+  `rift.yaml`. Keyless authentication is allowed only for loopback
+  Ollama (`127.0.0.1`, `localhost`, `[::1]`); spoofed hosts and
+  non-Ollama keyless configs fail closed. `rift configure --check`
+  stays offline; `--check --live` sends one minimal structured probe
+  and reports latency, token usage, bad credentials, unknown models,
+  unsupported structured output, or an unreachable endpoint without
+  leaking secrets. Unsupported providers are `CONFIG` /
+  `UNSUPPORTED_PROVIDER` errors that list the supported adapters.
+  `rift doctor --real` reports missing browser runtime, disabled
+  exploration, and an unconfigured provider as readiness failures
+  with next commands; default `rift doctor` stays offline.
+
+- **Provider retries and typed diagnostics (v0.2 PR 6)** —
+  empty content, malformed JSON, and truncated output
+  (`finish_reason: "length"` or truncated JSON) are retried at most
+  once within the remaining token/step/wall-clock budget. Truncation
+  retries may raise `max_tokens` only up to that remaining budget.
+  `reasoning_content` is never parsed as an action proposal. Usage is
+  counted exactly once per provider call. HTTP 401/403 authentication
+  errors are never retried and never trigger fallback. If an endpoint
+  rejects `response_format: json_schema` with HTTP 400/422, the
+  adapter falls back once to `json_object`, then to prompt-only JSON;
+  local JSON parsing and schema validation stay identical in every
+  mode. The request timeout stays active while the response body is
+  read. Negative knowledge now records `INVALID_PROPOSAL`,
+  `PROVIDER_ERROR`, `PRECONDITION_FAILED`, and `BUSINESS_REJECTED`;
+  older records still load. Provider and proposal failures are never
+  stored as `ENV_UNAVAILABLE`. `rift explore` failures print the typed
+  code, step, whether any action executed, the trace path, and one
+  next command, with API keys and Authorization headers redacted.
+  Fake-tested; no real-provider or real-browser run.
+
+- **Start a project from the user's own URL (v0.2 PR 9)** —
+  `rift init <dir> --url <http(s)-url> --goal "<business goal>"`
+  generates a minimal web project with the given origin as the only
+  exploration allowlist entry, one gap capability, and one scenario.
+  Expected business result and evidence location can be declared with
+  flags or a short interactive flow. The command writes a read-only
+  policy draft and keeps exploration disabled until explicit
+  confirmation. Writes and cross-origin access stay disabled by
+  default. Existing `rift init <dir>` behavior and non-empty directory
+  protection are unchanged.
+
+- **Compact exploration context and detect completion (v0.2 PR 7)** —
+  each proposer turn keeps the goal, domain rules, a compact history
+  of actions and results, and only the latest full observation.
+  Earlier snapshots are replaced with short summaries. Large pages
+  are capped, prioritizing actionable nodes and surrounding item
+  context, and truncation is recorded in observation metadata and
+  the trace. When the scenario declares extractable business
+  assertions, they are evaluated after each executed action; if
+  every required assertion for the gap holds, the gap completes
+  without another model call. The proposer sees only whether the
+  goal is satisfied. Extraction binds to the completing step.
+  Missing evidence fails closed. Fake-tested; no real-provider or
+  real-browser run.
+
+- **Bounded recovery without weakening hard denials (v0.2 PR 5)** —
+  exploration records typed action-result codes and allows at most
+  two replans per exploration for pre-execution ambiguity, missing
+  targets, stale node IDs, failed business preconditions, and writes
+  outside planned writes. Feedback states only that the action was
+  not executed and why; ambiguity lists observed matching node IDs
+  and visible context. Repeating the same rejected action on the
+  same page state terminates. L-DENY, origin violations, unreadable
+  URLs, claimed-versus-resolved mismatches, and authorization
+  consumption failures remain terminal on the first occurrence.
+  A wrong read-only navigation may restart once from the gap's
+  starting state; restart is refused after a write. Declared
+  business postconditions are evaluated after executed actions, and
+  a rejected business operation stops as `BUSINESS_REJECTED`.
+  Fake-tested with the decoy agent-browser fixture; no real-provider
+  or real-browser run.
+
+- **Enforce business preconditions and correct the decoy benchmark
+  (v0.2 PR 4)** — scenarios may declare optional trusted
+  `business_rules`. Refund writes require live order status to equal
+  an eligible value and refund status to equal `未申请`. Evidence is
+  extracted by `test_id`, scoped semantic text, or human-declared
+  `adapter_native` CSS. The unguided proposer sees only each rule's
+  business condition. Writes are evaluated against the live page
+  before authorization is consumed; missing evidence records
+  `PRECONDITION_FAILED` and does not click. Generated candidates
+  persist the applicable preconditions so independent verification
+  and zero-LLM regression enforce the same rule. Decoy v2
+  (`examples/demo-shop-decoy-v2/`) makes the eligible order paid and
+  awaiting shipment, with shuffled first/middle/last variants. The
+  legacy `examples/demo-shop-decoy` fixture stays a separate
+  compatibility case. Fake-tested with the decoy agent-browser
+  fixture; no real-provider or real-browser run.
+
+- **Extract evidence from ordinary hosted pages (v0.2 PR 3)** —
+  runner-web `extractFields` now executes human-declared
+  `adapter_native` CSS selectors after `isCssSelector` validation
+  (selector lists, XPath, and runtime refs are rejected). Extraction
+  requires exactly one match, then reads `get text` from that
+  selector. Failures report field, strategy, selector, and cause
+  (`unsupported`, `not_found`, `ambiguous`); unsupported strategies
+  fail immediately instead of retrying until timeout. `rift validate`
+  and `rift explore` (dry-run and `--execute`) reject extraction
+  strategies the selected runner cannot execute before any LLM
+  provider call. Model-proposed `adapter_native` exploration actions
+  remain rejected. Fake-tested with the Sauce Demo agent-browser
+  fixture; no real-provider or real-browser run.
+
+- **Select observed nodes and synthesize stable locators (v0.2 PR 2)** —
+  exploration observations assign framework-generated, observation-local
+  node IDs (`observation <n> / n12`). These IDs are not agent-browser
+  refs, expire with the observation, and are never persisted. Compact
+  proposals (`{ status: "action", node: "n12", kind: "click" }`) are
+  accepted alongside legacy proposals. The framework synthesizes a
+  unique stable locator (`role_name`, `test_id`, `scope_semantic`,
+  optional descendant discriminator), verifies it resolves to exactly
+  the selected node before policy and again before actuation, and
+  fails closed on stale IDs or indistinguishable controls. Fake-tested
+  with the Sauce Demo agent-browser fixture; no real-provider or
+  real-browser run.
+
+- **Persist executed locator and container (v0.2 PR 1)** — exploration
+  now returns the framework-resolved locator and container after a
+  unique match and writes them into the candidate, so a refund click
+  that succeeded only inside a hidden `order-actions` container still
+  replays under G1/G3. Dynamic-anchor checks are shared across
+  proposal validation, candidate generation, and G4: `$29.99` is
+  rejected before execution, order ids stay forbidden as direct
+  target names, and an order id may still identify a
+  `scope_semantic` item. Fake-tested with the decoy agent-browser
+  fixture; no real-provider or real-browser run.
+
+- **npm scope & public repository migration** — renamed the publishable CLI
+  package from `@rift/cli` to `@talonlabs/rift` (bin `rift` unchanged;
+  `publishConfig.access: "public"`), and pointed package/docs URLs at
+  `https://github.com/talonlabs/rift`. Internal private workspace packages
+  remain under `@rift/*`. Historical changelog entries that mention
+  `@rift/cli` describe the pre-migration package name and are left unchanged.
 
 - **npm release prep** — added `docs/release.md` (readiness audit
   and maintainer-owned publish checklist) and expanded `CONTRIBUTING.md`; README links
   to both. Read-only package-name check recorded at UTC 2026-12-23T23:07Z:
   `@rift/cli` returned E404 on the public registry, but `npm whoami` is
-  `ENEEDAUTH` so scope ownership is unverified and no publish occurred; the
-  GitHub repo was still private at that audit time (superseded by the public
-  launch entry above). Audited generated publish manifest/tarball (71 files,
+  `ENEEDAUTH` so scope ownership is unverified and no publish occurred; GitHub
+  repo remains PRIVATE. Audited generated publish manifest/tarball (71 files,
   267,942 bytes, SHA-256 `e3e506a9…`, zero runtime dependencies, LICENSE present
   and byte-identical in tarball, no source/tests/secrets/runtime evidence),
   and locally installed the tarball into a fresh prefix from an unrelated cwd:
@@ -72,9 +331,8 @@ new RFC (§20.3).
   fixture, zero runtime dependencies, installed via `pnpm pack:cli` tarball
   (`@rift/cli@0.1.0`, ~268 KB) and smoke-tested from an unrelated directory
   with `doctor` + full `demo` + evidence checks + `validate`
-  ([record](docs/acceptance/onboarding-smoke.md), **PENDING REVIEW**; at that
-  pre-launch point npm registry publish was pending npm credentials —
-  subsequently published as `@riftqa/cli@0.1.0`, see entry above). Root README rewritten as a
+  ([record](docs/acceptance/onboarding-smoke.md), **PENDING REVIEW**; npm
+  registry publish pending npm credentials). Root README rewritten as a
   landing page; full verification matrix moved to `docs/status.md`; new
   `docs/guides/quickstart.md`; CI adds a packaged-tarball smoke step running
   the full demo and checking `evidence/demo-regression-1.json` +

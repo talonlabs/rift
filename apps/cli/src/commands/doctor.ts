@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
-import { demoShopDir, templateDir } from "../lib/assets.js";
+import { demoShopDir, templateDir, webTemplateDir } from "../lib/assets.js";
 import { parseOptions } from "../lib/options.js";
 import { VERSION } from "../lib/version.js";
 import { loadProject } from "../project.js";
@@ -45,11 +45,12 @@ function environmentChecks(): DoctorCheck[] {
 
   try {
     templateDir();
+    webTemplateDir();
     demoShopDir();
     checks.push({
       id: "assets",
       status: "ok",
-      message: "bundled project template and demo-shop assets found",
+      message: "bundled project templates and demo-shop assets found",
     });
   } catch (e) {
     checks.push({
@@ -177,16 +178,143 @@ function printHuman(checks: DoctorCheck[]): void {
     + (failures === 0 ? "core CLI is ready." : "fix the items marked ✗."));
 }
 
+function chromeRuntimeCheck(): DoctorCheck {
+  const candidates = [
+    process.env.RIFT_CHROME_BIN,
+    "google-chrome",
+    "google-chrome-stable",
+    "chromium",
+    "chromium-browser",
+    "chrome",
+  ].filter((value): value is string => Boolean(value));
+  for (const bin of candidates) {
+    const probed = probeCommand(bin, ["--version"]);
+    if (probed.ok) {
+      return {
+        id: "chrome",
+        status: "ok",
+        message: `${probed.detail || bin} found`,
+      };
+    }
+  }
+  return {
+    id: "chrome",
+    status: "fail",
+    message: "Chrome/Chromium runtime not found (install Chrome, then run agent-browser install)",
+  };
+}
+
+function realReadinessChecks(root: string, explicit: boolean): DoctorCheck[] {
+  const checks: DoctorCheck[] = [];
+  const browserBin = process.env.RIFT_AGENT_BROWSER_BIN ?? "agent-browser";
+  const browser = probeCommand(browserBin, ["--version"]);
+  if (!browser.ok) {
+    checks.push({
+      id: "agent-browser-real",
+      status: "fail",
+      message: "agent-browser not found — next: npm install -g agent-browser && agent-browser install",
+    });
+  } else if (!process.env.RIFT_AGENT_BROWSER_BIN) {
+    checks.push(chromeRuntimeCheck());
+  } else {
+    checks.push({
+      id: "agent-browser-real",
+      status: "ok",
+      message: `${browser.detail || browserBin} runtime found`,
+    });
+  }
+
+  const profilePath = join(root, "rift.yaml");
+  if (!existsSync(profilePath)) {
+    checks.push({
+      id: "real-project",
+      status: "fail",
+      message: explicit
+        ? `rift.yaml not found in ${root} — next: rift init ${root}`
+        : "no rift.yaml in the current directory — next: rift init <directory> or pass --project <directory>",
+    });
+    return checks;
+  }
+
+  let profile: Record<string, unknown>;
+  try {
+    const parsed = parseYaml(readFileSync(profilePath, "utf8"));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error("rift.yaml must be a YAML mapping");
+    }
+    profile = parsed as Record<string, unknown>;
+  } catch (e) {
+    checks.push({
+      id: "real-project",
+      status: "fail",
+      message: `rift.yaml could not be parsed: ${(e as Error).message}`,
+    });
+    return checks;
+  }
+
+  const environments = profile.environments;
+  let explorationAllowed = false;
+  if (environments && typeof environments === "object" && !Array.isArray(environments)) {
+    for (const env of Object.values(environments as Record<string, unknown>)) {
+      if (!env || typeof env !== "object" || Array.isArray(env)) continue;
+      const exploration = (env as Record<string, unknown>).exploration;
+      if (exploration && typeof exploration === "object" && !Array.isArray(exploration)
+        && (exploration as Record<string, unknown>).allowed === true) {
+        explorationAllowed = true;
+        break;
+      }
+    }
+  }
+  if (!explorationAllowed) {
+    checks.push({
+      id: "exploration",
+      status: "fail",
+      message: "exploration.allowed is false — next: set environments.<env>.exploration.allowed: true in rift.yaml after reviewing the exploration policy",
+    });
+  } else {
+    checks.push({
+      id: "exploration",
+      status: "ok",
+      message: "exploration.allowed is true for at least one environment",
+    });
+  }
+
+  const ai = ((profile.framework as Record<string, unknown> | undefined)
+    ?.ai) as Record<string, unknown> | undefined;
+  if (ai?.enabled !== true) {
+    checks.push({
+      id: "provider-real",
+      status: "fail",
+      message: `AI provider is not configured — next: rift configure --project ${root} --enable --preset openai --model <model-id>`,
+    });
+  } else {
+    const failures = configurationChecks(profile).filter((check) => !check.ok);
+    checks.push({
+      id: "provider-real",
+      status: failures.length === 0 ? "ok" : "fail",
+      message: failures.length === 0
+        ? "provider ready for real exploration"
+        : `provider NOT READY: ${failures.map((f) => f.message).join("; ")} — next: rift configure --check --project ${root}`,
+    });
+  }
+  return checks;
+}
+
 export function cmdDoctor(args: string[]): number {
-  const { positional, flags } = parseOptions(args, ["json"]);
+  const { positional, flags } = parseOptions(args, ["json", "real"]);
   if (positional.length > 1) {
-    throw new Error("unexpected extra arguments (usage: rift doctor [directory] [--project <directory>] [--json])");
+    throw new Error("unexpected extra arguments (usage: rift doctor [directory] [--project <directory>] [--json] [--real])");
   }
   const rootArg = flags.project ?? positional[0] ?? ".";
   const explicitProject = flags.project !== undefined || positional.length === 1;
   const root = resolve(rootArg);
   const json = flags.json === "true";
-  const checks = [...environmentChecks(), ...projectChecks(root, explicitProject)];
+  const real = flags.real === "true";
+  const checks = [
+    ...environmentChecks(),
+    ...projectChecks(root, explicitProject),
+    ...(real ? realReadinessChecks(root, explicitProject) : []),
+  ];
   const failures = checks.filter((check) => check.status === "fail").length;
   if (json) {
     console.log(JSON.stringify({

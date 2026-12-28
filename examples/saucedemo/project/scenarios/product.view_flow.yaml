@@ -1,0 +1,28 @@
+id: product.view_flow
+name: View Sauce Labs Backpack detail (unguided exploration, read-only)
+tags: [saucedemo, pilot, unguided]
+preconditions: [test_user_exists]
+capabilities: [identity.login, product.view]
+assertions: [identity.authenticated]
+assertion_specs:
+  product.viewed:
+    kind: business_state
+    description: The Sauce Labs Backpack product detail page shows its name and price
+    expected:
+      entity: product
+      fields:
+        product_name: Sauce Labs Backpack
+        product_price: "$29.99"
+    evidence_required:
+      - product_name
+      - product_price
+    # Human-declared extraction. Locators stay on the trusted path and
+    # are never sent to the unguided proposer. Product name is the
+    # stable non-price anchor; `$29.99` must never identify a control.
+    extract:
+      product_name:
+        strategy: adapter_native
+        value: ".inventory_details_name"
+      product_price:
+        strategy: adapter_native
+        value: ".inventory_details_price"

@@ -70,7 +70,7 @@ describe("compiler (RFC §5)", () => {
 
 describe("G4 dynamic-value anchors (§10.5)", () => {
   it("rejects price/percent/time anchors", () => {
-    for (const name of ["¥99.00", "折扣 20%", "12:30 截止", "余额 100", "( 0 )", "( 1 )", "Favorite ( 12 )"]) {
+    for (const name of ["¥99.00", "$29.99", "折扣 20%", "12:30 截止", "余额 100", "( 0 )", "( 1 )", "Favorite ( 12 )"]) {
       const r = recipe();
       const step = r.steps[0] as Recipe["steps"][number];
       step.semantic.accessible_name = name;
@@ -90,6 +90,31 @@ describe("G4 dynamic-value anchors (§10.5)", () => {
     step.locator_candidates = [{
       strategy: "role_name", role: "button", name: "¥99.00 提交", exact: true,
       business_anchor: { meaning: "fixed-price bundle", scope: "checkout", validation: "price frozen by fixture" },
+    }];
+    expect(checkDynamicValueAnchors(r).ok).toBe(true);
+  });
+  it("rejects a prefix currency description and an order id used as a direct target name", () => {
+    const priced = recipe();
+    (priced.steps[0] as Recipe["steps"][number]).locator_candidates = [{
+      strategy: "scope_semantic", role: "button",
+      description: "$29.99", name: "View details", exact: true,
+    }];
+    expect(checkDynamicValueAnchors(priced).ok).toBe(false);
+    const named = recipe();
+    const namedStep = named.steps[0] as Recipe["steps"][number];
+    namedStep.semantic.accessible_name = "ORD-HISTORY-001";
+    namedStep.locator_candidates = [{
+      strategy: "role_name", role: "button",
+      name: "ORD-HISTORY-001", exact: true,
+    }];
+    expect(checkDynamicValueAnchors(named).ok).toBe(false);
+  });
+  it("allows an entity identifier as a scope_semantic description of the item itself", () => {
+    const r = recipe();
+    (r.steps[0] as Recipe["steps"][number]).locator_candidates = [{
+      strategy: "scope_semantic", role: "button",
+      description: "ORD-HISTORY-001 待支付",
+      name: "查看订单详情", exact: true,
     }];
     expect(checkDynamicValueAnchors(r).ok).toBe(true);
   });
@@ -138,5 +163,32 @@ describe("assertion engine (RFC §7)", () => {
       { id: "a", kind: "element_visible" }, { id: "b", kind: "business_state" },
     ]).ok).toBe(true);
     expect(checkAssertionStrength([]).ok).toBe(false);
+  });
+  it("product.viewed passes only with matching extracted name and price", () => {
+    const productViewed = {
+      id: "product.viewed", kind: "business_state",
+      expected: {
+        entity: "product",
+        fields: { product_name: "Sauce Labs Backpack", product_price: "$29.99" },
+      },
+      evidence: { required: ["product_name", "product_price"] },
+      failure_policy: { on_missing_evidence: "fail" as const },
+    };
+    expect(evaluateAssertion(productViewed, {
+      fields: { product_name: "Sauce Labs Backpack", product_price: "$29.99" },
+    }).status).toBe("PASSED");
+    expect(evaluateAssertion(productViewed, {
+      fields: { product_price: "$29.99" },
+    }).missingEvidence).toEqual(["product_name"]);
+    const wrongName = evaluateAssertion(productViewed, {
+      fields: { product_name: "Sauce Labs Bike Light", product_price: "$29.99" },
+    });
+    expect(wrongName.status).toBe("FAILED");
+    expect(wrongName.message).toContain('field product_name: expected "Sauce Labs Backpack"');
+    const wrongPrice = evaluateAssertion(productViewed, {
+      fields: { product_name: "Sauce Labs Backpack", product_price: "$9.99" },
+    });
+    expect(wrongPrice.status).toBe("FAILED");
+    expect(wrongPrice.message).toContain('field product_price: expected "$29.99"');
   });
 });

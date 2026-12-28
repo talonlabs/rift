@@ -396,3 +396,165 @@ describe("hardening P0-1: mobile scoped execution vs fake agent-device", () => {
     expect(JSON.parse(press.stdout).data.pressed).toBe("escape-original");
   }, 30_000);
 });
+
+describe("PR 1: persisted container scopes decoy refund replay", () => {
+  it("role_name 申请退款 with container order-actions clicks the real button only", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "rift-pr1-decoy-scope-"));
+    const adapter = new AgentBrowserWebAdapter({
+      binary: FAKE_WEB, locateTimeoutMs: 400,
+      env: {
+        FAKE_AGENT_BROWSER_STATE_DIR: dir,
+        FAKE_AGENT_BROWSER_DECOY: "1",
+        RIFT_SECRET_DEMO_USERNAME: "demo-user",
+        RIFT_SECRET_DEMO_PASSWORD: "demo-pass",
+      },
+    });
+    const ctx = {
+      runId: "pr1-decoy-scoped", environment: "local",
+      baseUrl: "http://127.0.0.1:4173",
+      artifactsDir: join(dir, "artifacts"),
+    };
+    await adapter.initialize(ctx);
+    const result = await adapter.execute(plan([
+      step({
+        step_key: "identity.open_login", action: { kind: "open", path: "/" },
+        semantic: { role: "heading", accessible_name: "登录", purpose: "open" },
+        locator_candidates: [{
+          strategy: "role_name", role: "heading", name: "登录", exact: true,
+        }],
+      }),
+      step({
+        step_key: "identity.fill_username",
+        scope: { app: "demo-shop", container: "login-form" },
+        semantic: { role: "textbox", accessible_name: "用户名", purpose: "fill" },
+        locator_candidates: [{ strategy: "test_id", value: "username" }],
+        action: { kind: "fill", value: "demo-user" },
+      }),
+      step({
+        step_key: "identity.fill_password",
+        scope: { app: "demo-shop", container: "login-form" },
+        semantic: { role: "textbox", accessible_name: "密码", purpose: "fill" },
+        locator_candidates: [{ strategy: "test_id", value: "password" }],
+        action: { kind: "fill", value: "demo-pass" },
+      }),
+      step({
+        step_key: "identity.submit_login",
+        scope: { app: "demo-shop", container: "login-form" },
+        semantic: { role: "button", accessible_name: "登录", purpose: "submit" },
+        locator_candidates: [{ strategy: "test_id", value: "login-submit" }],
+        action: { kind: "click" },
+      }),
+      step({
+        step_key: "account.open_orders",
+        semantic: { role: "button", accessible_name: "我的订单", purpose: "orders" },
+        locator_candidates: [{
+          strategy: "role_name", role: "button", name: "我的订单", exact: true,
+        }],
+      }),
+      step({
+        step_key: "order.open_detail",
+        semantic: {
+          role: "button", accessible_name: "查看订单详情", purpose: "detail",
+        },
+        locator_candidates: [{
+          strategy: "role_name", role: "button",
+          name: "查看订单详情", exact: true,
+        }],
+      }),
+      step({
+        step_key: "order.request_refund",
+        scope: { app: "demo-shop", page: "order-detail", container: "order-actions" },
+        semantic: { role: "button", accessible_name: "申请退款", purpose: "refund" },
+        locator_candidates: [{
+          strategy: "role_name", role: "button", name: "申请退款", exact: true,
+        }],
+      }),
+    ]), ctx);
+    await adapter.cleanup(ctx);
+    expect(result.status).toBe("PASSED");
+    expect(result.steps.at(-1)?.locator).toMatchObject({
+      strategy: "role_name", matches: 1, container: "order-actions",
+    });
+    expect(result.steps.at(-1)?.locator?.globalMatches).toBeGreaterThan(1);
+    const log = readLog(dir, "pr1-decoy-scoped");
+    expect(log).toContain('"target":"refund-btn"');
+    expect(log).not.toContain("footer-refund-btn");
+  }, 30_000);
+
+  it("the same refund locator without container fails closed and clicks neither decoy", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "rift-pr1-decoy-unscoped-"));
+    const adapter = new AgentBrowserWebAdapter({
+      binary: FAKE_WEB, locateTimeoutMs: 400,
+      env: {
+        FAKE_AGENT_BROWSER_STATE_DIR: dir,
+        FAKE_AGENT_BROWSER_DECOY: "1",
+      },
+    });
+    const ctx = {
+      runId: "pr1-decoy-unscoped", environment: "local",
+      baseUrl: "http://127.0.0.1:4173",
+      artifactsDir: join(dir, "artifacts"),
+    };
+    await adapter.initialize(ctx);
+    const result = await adapter.execute(plan([
+      step({
+        step_key: "identity.open_login", action: { kind: "open", path: "/" },
+        semantic: { role: "heading", accessible_name: "登录", purpose: "open" },
+        locator_candidates: [{
+          strategy: "role_name", role: "heading", name: "登录", exact: true,
+        }],
+      }),
+      step({
+        step_key: "identity.fill_username",
+        scope: { app: "demo-shop", container: "login-form" },
+        semantic: { role: "textbox", accessible_name: "用户名", purpose: "fill" },
+        locator_candidates: [{ strategy: "test_id", value: "username" }],
+        action: { kind: "fill", value: "demo-user" },
+      }),
+      step({
+        step_key: "identity.fill_password",
+        scope: { app: "demo-shop", container: "login-form" },
+        semantic: { role: "textbox", accessible_name: "密码", purpose: "fill" },
+        locator_candidates: [{ strategy: "test_id", value: "password" }],
+        action: { kind: "fill", value: "demo-pass" },
+      }),
+      step({
+        step_key: "identity.submit_login",
+        scope: { app: "demo-shop", container: "login-form" },
+        semantic: { role: "button", accessible_name: "登录", purpose: "submit" },
+        locator_candidates: [{ strategy: "test_id", value: "login-submit" }],
+        action: { kind: "click" },
+      }),
+      step({
+        step_key: "account.open_orders",
+        semantic: { role: "button", accessible_name: "我的订单", purpose: "orders" },
+        locator_candidates: [{
+          strategy: "role_name", role: "button", name: "我的订单", exact: true,
+        }],
+      }),
+      step({
+        step_key: "order.open_detail",
+        semantic: {
+          role: "button", accessible_name: "查看订单详情", purpose: "detail",
+        },
+        locator_candidates: [{
+          strategy: "role_name", role: "button",
+          name: "查看订单详情", exact: true,
+        }],
+      }),
+      step({
+        step_key: "order.request_refund",
+        semantic: { role: "button", accessible_name: "申请退款", purpose: "refund" },
+        locator_candidates: [{
+          strategy: "role_name", role: "button", name: "申请退款", exact: true,
+        }],
+      }),
+    ]), ctx);
+    await adapter.cleanup(ctx);
+    expect(result.status).toBe("FAILED");
+    expect(result.steps.at(-1)?.error?.code).toBe("AMBIGUOUS_LOCATOR");
+    const log = readLog(dir, "pr1-decoy-unscoped");
+    expect(log).not.toContain("refund-btn");
+    expect(log).not.toContain("footer-refund-btn");
+  }, 30_000);
+});

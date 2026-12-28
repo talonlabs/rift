@@ -129,16 +129,17 @@ describe("PR #10 redirect safety", () => {
     expect(result.status).toBe("PAUSED_FOR_HUMAN");
     expect(result.reason).toMatch(/outside the allowlist/);
     expect(result.observation).toBeUndefined();
-    // Locate snapshot happened pre-click on the allowed page only;
-    // after the redirect: no snapshot, no screenshot of evil page.
-    expect(browser.count("snapshot")).toBe(snapshotsBefore + 1);
+    // Locate and pre-act recheck snapshots happened on the allowed
+    // page only; after the redirect: no snapshot, no screenshot of
+    // the unauthorized page.
+    expect(browser.count("snapshot")).toBe(snapshotsBefore + 2);
     expect(browser.count("screenshot")).toBe(0);
     const afterClick = browser.commands.slice(
       browser.commands.findIndex((c) => c[0] === "click") + 1);
     expect(afterClick.every((c) => c[0] === "get")).toBe(true);
     // observe() on the unauthorized page also refuses to collect.
     await expect(session.observe()).rejects.toThrow(/allowlist/);
-    expect(browser.count("snapshot")).toBe(snapshotsBefore + 1);
+    expect(browser.count("snapshot")).toBe(snapshotsBefore + 2);
     expect(browser.count("screenshot")).toBe(0);
   });
 
@@ -158,7 +159,7 @@ describe("PR #10 redirect safety", () => {
     expect(result.status).toBe("PAUSED_FOR_HUMAN");
     expect(result.reason).toMatch(/URL could not be verified/);
     expect(result.observation).toBeUndefined();
-    expect(browser.count("snapshot")).toBe(snapshotsBefore + 1);
+    expect(browser.count("snapshot")).toBe(snapshotsBefore + 2);
     expect(browser.count("screenshot")).toBe(0);
   });
 
@@ -379,16 +380,21 @@ describe("PR #10 budget hard limit", () => {
     expect(result.cost.tokens).toBe(35);
   });
 
-  it("action proposal missing step.stepKey fails before executing any action", async () => {
+  it("action proposal missing step.stepKey is assigned a deterministic draft key", async () => {
     const session = new LoopSessionStub();
     const missingStep = actionProposal() as Record<string, unknown>;
     delete missingStep.step;
+    let calls = 0;
     const provider: LlmProvider = {
       providerId: "fake", modelId: "fake-1",
       async complete(): Promise<ProviderResponse> {
+        calls += 1;
+        const structured = calls === 1
+          ? missingStep
+          : { status: "done", gap: "g1" };
         return {
-          content: JSON.stringify(missingStep),
-          structured: missingStep,
+          content: JSON.stringify(structured),
+          structured,
           usage: { inputTokens: 10, outputTokens: 5 },
           provider: "fake", model: "fake-1", finishReason: "stop",
         };
@@ -397,10 +403,10 @@ describe("PR #10 budget hard limit", () => {
     const result = await runExploration({
       provider, session, context: CONTEXT, intent: "view", gaps: ["g1"],
     });
-    expect(result.status).toBe("failed");
-    expect(result.reason).toContain("missing non-empty step.stepKey");
-    expect(result.draftSteps).toHaveLength(0);
-    expect(session.performCalls).toBe(0);
+    expect(session.performCalls).toBe(1);
+    expect(result.draftSteps).toHaveLength(1);
+    expect(result.draftSteps[0]?.stepKey).toMatch(/^g1\.click\.\d+$/);
+    expect(result.draftSteps[0]?.scope.app).toBeTruthy();
   });
 
   it("invalid proposal retries are each counted once as provider calls", async () => {
@@ -693,6 +699,37 @@ describe("explore input valueRef allowlist", () => {
     expect(browser.count("fill")).toBe(0);
     expect(JSON.stringify(await session.collectTrace()))
       .not.toContain("should-not-leak");
+  });
+});
+
+describe("model-proposed adapter_native exploration actions", () => {
+  it("rejects adapter_native locator proposals and never actuates", async () => {
+    const session = new LoopSessionStub();
+    const proposal = actionProposal() as {
+      action: { target: { locatorCandidates: Array<Record<string, unknown>> } };
+    };
+    proposal.action.target.locatorCandidates = [{
+      strategy: "adapter_native", value: ".inventory_details_name",
+    }];
+    const provider: LlmProvider = {
+      providerId: "fake", modelId: "fake-1",
+      async complete(): Promise<ProviderResponse> {
+        return {
+          content: JSON.stringify(proposal),
+          structured: proposal,
+          usage: { inputTokens: 10, outputTokens: 5 },
+          provider: "fake", model: "fake-1", finishReason: "stop",
+        };
+      },
+    };
+    const result = await runExploration({
+      provider, session, context: CONTEXT, intent: "view product", gaps: ["g1"],
+    });
+    expect(result.status).toBe("failed");
+    expect(result.reason).toMatch(/adapter_native/);
+    expect(result.reason).toMatch(/role_name\/test_id\/scope_semantic/);
+    expect(session.performCalls).toBe(0);
+    expect(result.draftSteps).toHaveLength(0);
   });
 });
 

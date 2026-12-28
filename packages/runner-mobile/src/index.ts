@@ -5,7 +5,10 @@ import type {
   EvidenceReference, ExecutionPlan, LocatorCandidate, PlanStep, Platform,
   RunnerContext, SnapshotTreeNode,
 } from "@rift/contracts";
-import { resolveSemanticScopeTree } from "@rift/contracts";
+import {
+  evaluateBusinessPreconditions, extractFieldsForPreconditions,
+  PRECONDITION_FAILED, resolveSemanticScopeTree,
+} from "@rift/contracts";
 import { createEvidenceReference } from "@rift/evidence";
 import {
   assertCapabilities, type AdapterCapabilities, type HealthcheckResult,
@@ -316,11 +319,14 @@ export function nodeMatches(
         return false;
       }
       const name = candidate.name ?? candidate.description;
-      if (!name) return true;
-      const names = nodeNames(node);
-      return candidate.exact === false
-        ? names.some((n) => n.toLowerCase().includes(name.toLowerCase()))
-        : names.some((n) => eqField(n, name));
+      if (name) {
+        const names = nodeNames(node);
+        const nameOk = candidate.exact === false
+          ? names.some((n) => n.toLowerCase().includes(name.toLowerCase()))
+          : names.some((n) => eqField(n, name));
+        if (!nameOk) return false;
+      }
+      return mobileMatchesDiscriminator(node, candidate);
     }
     case "test_id":
       return candidate.value !== undefined
@@ -354,11 +360,14 @@ function isMobileTarget(
     || normalizeRole(node.role) !== normalizeRole(candidate.role)) {
     return false;
   }
-  if (candidate.name === undefined) return true;
-  const names = nodeNames(node);
-  return candidate.exact === false
-    ? names.some((n) => n.toLowerCase().includes(candidate.name?.toLowerCase() ?? ""))
-    : names.some((n) => eqField(n, candidate.name ?? ""));
+  if (candidate.name !== undefined) {
+    const names = nodeNames(node);
+    const nameOk = candidate.exact === false
+      ? names.some((n) => n.toLowerCase().includes(candidate.name?.toLowerCase() ?? ""))
+      : names.some((n) => eqField(n, candidate.name ?? ""));
+    if (!nameOk) return false;
+  }
+  return mobileMatchesDiscriminator(node, candidate);
 }
 
 /** Tree node name: prefer the field that actually carries the anchor
@@ -508,7 +517,37 @@ export function countMatches(
   if (candidate.strategy === "scope_semantic") {
     return resolveMobileSemanticScope(scoped, candidate).matches;
   }
+  if (candidate.discriminator) {
+    const hasTree = scoped.some((n) => (n.children?.length ?? 0) > 0);
+    if (!hasTree) {
+      throw Object.assign(new Error(
+        "locator discriminator is not supported on a flat mobile snapshot; "
+        + "refusing to ignore the discriminator or click the first match"),
+      { code: "UNSUPPORTED_DISCRIMINATOR" });
+    }
+  }
   return scoped.filter((n) => nodeMatches(n, candidate)).length;
+}
+
+function mobileMatchesDiscriminator(
+  node: MobileSnapshotNode, candidate: LocatorCandidate,
+): boolean {
+  const disc = candidate.discriminator;
+  if (!disc || (!disc.role && !disc.name)) return true;
+  const children = node.children ?? [];
+  if (children.length === 0) return false;
+  const visit = (current: MobileSnapshotNode): boolean => {
+    for (const child of current.children ?? []) {
+      const roleOk = !disc.role
+        || normalizeRole(child.role) === normalizeRole(disc.role);
+      const nameOk = disc.name === undefined
+        || nodeNames(child).some((n) => eqField(n, disc.name ?? ""));
+      if (roleOk && nameOk) return true;
+      if (visit(child)) return true;
+    }
+    return false;
+  };
+  return visit(node);
 }
 
 function quote(value: string): string {
@@ -910,6 +949,22 @@ export class AgentDeviceMobileAdapter implements RunnerAdapter {
     }
   }
 
+  private async assertBusinessPreconditions(step: PlanStep): Promise<void> {
+    const rules = step.business_preconditions ?? [];
+    if (rules.length === 0) return;
+    const extract = extractFieldsForPreconditions(rules);
+    const evidence = await this.extractFields({
+      ...step,
+      action: { ...step.action, extract },
+    });
+    const checked = evaluateBusinessPreconditions(rules, evidence);
+    if (!checked.ok) {
+      throw Object.assign(new Error(checked.reason), {
+        code: PRECONDITION_FAILED,
+      });
+    }
+  }
+
   private async extractFields(
     step: PlanStep,
   ): Promise<Record<string, string>> {
@@ -973,6 +1028,7 @@ export class AgentDeviceMobileAdapter implements RunnerAdapter {
       }
       const t0 = Date.now();
       try {
+        await this.assertBusinessPreconditions(step);
         let locator: StepResult["locator"];
         if (step.action.kind === "open") {
           const app = step.action.app ?? this.optApp

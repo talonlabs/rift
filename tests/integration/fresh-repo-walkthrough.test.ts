@@ -1,7 +1,8 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import {
-  existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync,
+  existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync,
 } from "node:fs";
+import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -282,3 +283,282 @@ describe("fresh-repo walkthrough (init -> author -> validate/compile/regression)
     }
   }, 60_000);
 });
+
+async function freePort(): Promise<number> {
+  return await new Promise((resolvePort, reject) => {
+    const server = createNetServer();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      const port = typeof address === "object" && address ? address.port : 0;
+      server.close((err) => {
+        if (err) reject(err);
+        else if (port > 0) resolvePort(port);
+        else reject(new Error("could not allocate a local port"));
+      });
+    });
+  });
+}
+
+async function waitForHttp(url: string): Promise<void> {
+  for (let i = 0; i < 40; i++) {
+    try {
+      const response = await fetch(url, { signal: AbortSignal.timeout(500) });
+      if (response.ok) return;
+    } catch { /* retry until the local app is ready */ }
+    await new Promise((done) => setTimeout(done, 50));
+  }
+  throw new Error(`local app did not become ready: ${url}`);
+}
+
+function runPacked(
+  bin: string, args: string[], env: NodeJS.ProcessEnv,
+): { code: number; out: string } {
+  try {
+    return {
+      code: 0,
+      out: execFileSync(bin, args, { encoding: "utf8", env }),
+    };
+  } catch (e) {
+    const err = e as { status: number; stdout: string; stderr: string };
+    return { code: err.status, out: `${err.stdout}${err.stderr}` };
+  }
+}
+
+describe("packed CLI URL-init walkthrough", () => {
+  it("reaches a confirmed verified read-only test without hand-writing YAML", async () => {
+    const base = mkdtempSync(join(tmpdir(), "rift-url-walkthrough-"));
+    const packDir = join(base, "pack");
+    const prefix = join(base, "prefix");
+    const project = join(base, "project");
+    const stateDir = join(base, "fake-state");
+    execFileSync("mkdir", ["-p", packDir, prefix]);
+
+    const packed = execFileSync(
+      "npm", ["pack", resolve("apps/cli/dist/package"), "--pack-destination", packDir],
+      { encoding: "utf8" },
+    ).trim().split("\n").pop() as string;
+    execFileSync("npm", [
+      "install", "--global", "--prefix", prefix, join(packDir, packed),
+      "--no-audit", "--no-fund",
+    ]);
+    const riftBin = join(prefix, "bin", "rift");
+    expect(existsSync(riftBin)).toBe(true);
+    const packedRoot = join(prefix, "lib", "node_modules", "@talonlabs", "rift");
+    const fakeBrowser = join(packedRoot, "assets", "fixtures", "fake-agent-browser.mjs");
+    expect(existsSync(join(packedRoot, "templates", "web", "README.md"))).toBe(true);
+    expect(existsSync(fakeBrowser)).toBe(true);
+
+    const appPort = await freePort();
+    const demoShop = spawn(
+      process.execPath,
+      [resolve("examples/demo-shop/serve.mjs"), String(appPort)],
+      { stdio: "ignore" },
+    );
+    const headingTarget = {
+      scope: { app: "app" },
+      semantic: {
+        role: "heading",
+        accessible_name: "登录",
+        purpose: "Confirm the login page heading is shown",
+      },
+      locatorCandidates: [{
+        strategy: "role_name", role: "heading", name: "登录", exact: true,
+      }],
+    };
+    const script = [
+      {
+        status: "action",
+        gap: "app.explore_goal",
+        step: {
+          stepKey: "app.open_start",
+          assertionContracts: ["app.start_url"],
+        },
+        action: {
+          intent: "open the declared application URL",
+          action: { kind: "open", path: "/" },
+          target: {
+            ...headingTarget,
+            semantic: {
+              ...headingTarget.semantic,
+              purpose: "Open the declared application origin",
+            },
+          },
+          expectedSideEffect: "L-READ",
+        },
+      },
+      {
+        status: "action",
+        gap: "app.explore_goal",
+        gapCompleted: true,
+        step: {
+          stepKey: "app.observe_login_heading",
+          assertionContracts: ["app.goal_met"],
+        },
+        action: {
+          intent: "confirm the login heading is visible",
+          action: { kind: "wait_visible" },
+          target: headingTarget,
+          expectedSideEffect: "L-READ",
+        },
+      },
+    ];
+    // Run the fake provider out of process: execFileSync blocks this
+    // test's event loop, so an in-process HTTP server cannot answer.
+    const providerScript = join(base, "fake-provider.mjs");
+    writeFileSync(providerScript, `import { createServer } from "node:http";
+const script = ${JSON.stringify(script)};
+let calls = 0;
+const server = createServer((req, res) => {
+  req.resume();
+  if (!req.url?.endsWith("/chat/completions")) {
+    res.writeHead(404, { "content-type": "application/json" });
+    res.end(JSON.stringify({ error: { message: "not found" } }));
+    return;
+  }
+  const proposal = script[calls] ?? { status: "blocked", reason: "script exhausted" };
+  calls += 1;
+  res.writeHead(200, { "content-type": "application/json" });
+  res.end(JSON.stringify({
+    model: "url-init-fake",
+    choices: [{ message: { content: JSON.stringify(proposal) }, finish_reason: "stop" }],
+    usage: { prompt_tokens: 80, completion_tokens: 40 },
+  }));
+});
+server.listen(0, "127.0.0.1", () => {
+  const address = server.address();
+  process.stdout.write(String(address && typeof address === "object" ? address.port : 0));
+});
+`);
+    const provider = spawn(process.execPath, [providerScript], {
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    const providerPort = await new Promise<number>((resolvePort, reject) => {
+      let buf = "";
+      const timer = setTimeout(() => {
+        reject(new Error("fake provider did not bind a port"));
+      }, 5_000);
+      provider.once("error", (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+      provider.stdout?.on("data", (chunk: Buffer) => {
+        buf += chunk.toString();
+        const port = Number(buf);
+        if (Number.isInteger(port) && port > 0) {
+          clearTimeout(timer);
+          resolvePort(port);
+        }
+      });
+    });
+
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      RIFT_AGENT_BROWSER_BIN: fakeBrowser,
+      FAKE_AGENT_BROWSER_STATE_DIR: stateDir,
+      RIFT_SECRET_PROVIDER_KEY: "url-init-fake-key-not-a-secret",
+      RIFT_LOCATE_TIMEOUT_MS: "800",
+    };
+
+    try {
+      await waitForHttp(`http://127.0.0.1:${appPort}/`);
+      const appUrl = `http://127.0.0.1:${appPort}/`;
+
+      const init = runPacked(riftBin, [
+        "init", project,
+        "--name", "url-walkthrough",
+        "--url", appUrl,
+        "--goal", "Confirm the login page is shown",
+        "--expect", "The login heading is visible",
+        "--evidence-field", "login_heading",
+        "--evidence-value", "登录",
+        "--extract-role", "heading",
+        "--extract-name", "登录",
+        "--confirm-exploration",
+        "--non-interactive",
+      ], env);
+      expect(init.code, init.out).toBe(0);
+      expect(init.out).toContain("writes: disabled");
+      expect(init.out).toContain("cross-origin access: disabled");
+
+      const validate = runPacked(riftBin, ["validate", project], env);
+      expect(validate.code, validate.out).toBe(0);
+
+      const configure = runPacked(riftBin, [
+        "configure", "--project", project, "--enable",
+        "--provider", "openai-compatible",
+        "--model", "url-init-fake",
+        "--api-key-secret", "provider-key",
+        "--base-url", `http://127.0.0.1:${providerPort}/v1`,
+      ], env);
+      expect(configure.code, configure.out).toBe(0);
+
+      const doctor = runPacked(riftBin, ["doctor", "--project", project], env);
+      expect(doctor.code, doctor.out).toBe(0);
+
+      const dry = runPacked(
+        riftBin, ["explore", "app.goal_flow", "--project", project], env);
+      expect(dry.code, dry.out).toBe(0);
+      expect(dry.out).toContain("dry-run");
+      expect(dry.out).toContain("authorization: L-READ");
+
+      const explore = runPacked(riftBin, [
+        "explore", "app.goal_flow", "--project", project,
+        "--execute", "--unguided",
+      ], env);
+      expect(explore.code, explore.out).toBe(0);
+      const candidateMatch = explore.out.match(/candidate (\S+) written/);
+      expect(candidateMatch?.[1], explore.out).toBeTruthy();
+      const candidateId = candidateMatch?.[1] as string;
+
+      const confirm = runPacked(riftBin, [
+        "explore", "--confirm", candidateId, "--by", "url-walkthrough",
+        "--project", project,
+      ], env);
+      expect(confirm.code, confirm.out).toBe(0);
+      expect(confirm.out).toContain("✓ confirmed");
+
+      const verify = runPacked(riftBin, [
+        "verify", candidateId, "--project", project, "--run-id", "url-verify-1",
+      ], env);
+      expect(verify.code, verify.out).toBe(0);
+      expect(verify.out).toContain("verify PASSED");
+
+      const promote = runPacked(riftBin, [
+        "knowledge", "promote", candidateId, "--project", project,
+      ], env);
+      expect(promote.code, promote.out).toBe(0);
+
+      const regression = runPacked(riftBin, [
+        "regression", "app.goal_flow", "--project", project,
+        "--run-id", "url-regression-1",
+      ], env);
+      expect(regression.code, regression.out).toBe(0);
+      expect(regression.out).toContain("regression PASSED");
+
+      const evidence = JSON.parse(readFileSync(
+        join(project, "evidence", "url-regression-1.json"), "utf8")) as {
+          status: string; llmCalls: number;
+          fields: Record<string, string>;
+        };
+      expect(evidence.status).toBe("PASSED");
+      expect(evidence.llmCalls).toBe(0);
+      expect(evidence.fields.login_heading).toBe("登录");
+      expect(readdirSync(join(project, "recipes")).some((name) =>
+        name.endsWith(".yaml"))).toBe(true);
+    } finally {
+      demoShop.kill("SIGTERM");
+      provider.kill("SIGTERM");
+      await stopChild(demoShop);
+      await stopChild(provider);
+    }
+  }, 180_000);
+});
+
+async function stopChild(child: ChildProcess): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  await new Promise((resolveStop) => {
+    child.once("exit", () => resolveStop(undefined));
+    setTimeout(() => resolveStop(undefined), 1_000);
+  });
+}

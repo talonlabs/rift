@@ -1,0 +1,51 @@
+name: Feature request
+description: Propose a focused change that stays within the frozen RFC baseline.
+title: "feat: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        RIFT architecture is frozen by [RFC-0001](https://github.com/talonlabs/rift/blob/main/docs/RFC/RFC-0001.md). Changes listed in RFC §20.3 need a new RFC or a revised version. Please read [CONTRIBUTING.md](https://github.com/talonlabs/rift/blob/main/CONTRIBUTING.md) before filing.
+
+        Do not include secrets, tokens, credentials, or personal data.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What is missing or awkward today? Who is blocked?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed change
+      description: Describe the smallest change that would solve the problem.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Existing commands, docs, or workarounds you already tried.
+    validations:
+      required: false
+  - type: dropdown
+    id: rfc-scope
+    attributes:
+      label: RFC scope
+      options:
+        - Within the frozen RFC-0001 / RFC-0002 baseline
+        - Needs a new RFC or a revised RFC version
+        - Not sure
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues and did not find a duplicate.
+          required: true
+        - label: This request does not include secrets, tokens, credentials, or personal data.
+          required: true

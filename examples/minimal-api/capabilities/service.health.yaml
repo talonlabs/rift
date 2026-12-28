@@ -1,0 +1,16 @@
+id: service.health
+name: Service health
+purpose: Read the local service health endpoint and record its status
+tags:
+  - api
+  - health
+preconditions:
+  - service_reachable
+postconditions:
+  - health_recorded
+assertionContracts:
+  - service.ready
+implementations:
+  - recipeId: service.health.api
+    platform: api
+    adapter: api.http

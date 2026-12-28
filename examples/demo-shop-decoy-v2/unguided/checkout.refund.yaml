@@ -1,0 +1,93 @@
+# Unguided decoy v2 scenario. Installed into a COPY of
+# examples/demo-shop/project by scripts/explore-unguided-decoy.sh.
+# planned_writes stay a policy authorization constraint and are
+# never sent to the unguided proposer. business_rules expose only
+# the business condition; extract locators stay on the trusted path.
+id: checkout.refund
+name: Request a refund for the eligible order (unguided exploration)
+description: >-
+  Complete a refund for the order that is eligible under the project
+  rules so the final refund_status is 退款处理中. Login and order
+  listing are reused knowledge; only the refund capability is explored.
+tags:
+  - example
+  - explore-unguided
+preconditions:
+  - test_user_exists
+capabilities:
+  - identity.login
+  - account.view_orders
+  - order.request_refund
+assertions:
+  - identity.authenticated
+  - orders.listed
+planned_writes:
+  - step_key: order.request_refund
+    intent: order.request_refund
+    action_kind: click
+    target:
+      accessible_name: 申请退款
+      role: button
+      scope:
+        app: demo-shop
+        page: order-detail
+        container: order-actions
+  - step_key: order.confirm_refund
+    intent: order.confirm_refund
+    action_kind: click
+    target:
+      accessible_name: 确认退款
+      role: button
+      scope:
+        app: demo-shop
+        page: order-detail
+        container: refund-confirm
+business_rules:
+  - id: refund.eligible
+    condition: >-
+      Refund writes require the order status to equal an eligible
+      value and the refund status to equal 未申请. Eligible order
+      status is 待发货.
+    applies_to:
+      - action_kind: click
+        accessible_name: 申请退款
+        role: button
+      - action_kind: click
+        accessible_name: 确认退款
+        role: button
+    conditions:
+      - field: order_status
+        equals: 待发货
+      - field: refund_status
+        equals: 未申请
+    extract:
+      order_status:
+        strategy: test_id
+        value: detail-order-status
+      refund_status:
+        strategy: test_id
+        value: refund-status
+business_postconditions:
+  - id: refund.accepted
+    condition: >-
+      A completed refund reports refund_status 退款处理中. A rejected
+      business operation reports 该订单不支持退款.
+    extract:
+      refund_status:
+        strategy: test_id
+        value: refund-status
+    success:
+      - field: refund_status
+        equals: 退款处理中
+    rejected:
+      - field: refund_status
+        equals: 该订单不支持退款
+assertion_specs:
+  refund.requested:
+    kind: business_state
+    description: Refund request accepted; order enters refund processing
+    expected:
+      entity: refund
+      state: 退款处理中
+    evidence_required:
+      - refund_status

@@ -64,12 +64,17 @@
               "type": "string",
               "minLength": 1,
               "pattern": "^[a-z0-9][a-z0-9._-]*$",
-              "description": "BYOK: secret reference name only, never a plaintext key (RFC-0002 Q1)"
+              "description": "BYOK: secret reference name only, never a plaintext key (RFC-0002 Q1). Optional only for loopback Ollama."
             },
             "base_url": {
               "type": "string",
               "format": "uri",
               "description": "OpenAI-compatible endpoint base URL (BYOK); non-loopback must be HTTPS, enforced at provider construction"
+            },
+            "reasoning_effort": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Optional reasoning_effort for reasoning-capable OpenAI-compatible models. Overridden by RIFT_PROVIDER_REASONING_EFFORT when set."
             }
           }
         }

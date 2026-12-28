@@ -296,7 +296,7 @@
       "semantic": {
         "role": "button",
         "accessible_name": "提交订单",
-        "purpose": "Submit the current order and enter the payment flow"
+        "purpose": "提交当前订单并进入支付流程"
       },
       "locator_candidates": [
         {
@@ -307,7 +307,7 @@
         }
       ],
       "disambiguation": {
-        "description": "The submit button in the order summary area, not the same-named button in the footer"
+        "description": "订单汇总区域中的提交按钮，不是页脚的同名按钮"
       },
       "action": {
         "kind": "click"

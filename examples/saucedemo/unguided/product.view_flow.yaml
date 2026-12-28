@@ -17,12 +17,12 @@ assertion_specs:
       - product_name
       - product_price
     # Declared scenario extraction intent (never sent to the proposer).
-    # Sauce Demo renders product name/price as static text with data-test
-    # attributes, not refs/headings or data-testid, so use class selectors.
-    # PILOT DOCUMENTATION ONLY / NOT EXECUTABLE: current runner-web
-    # extractFields supports only test_id/role_name/scope_semantic and does
-    # not execute these adapter_native CSS selectors. Do not run Stage B or
-    # verify with this overlay until extraction support/overlay is revised.
+    # Sauce Demo renders product name/price as static text with class
+    # selectors rather than data-testid, so extraction uses adapter_native
+    # CSS. Human-declared adapter_native CSS is executable by runner-web;
+    # model-proposed adapter_native exploration actions remain rejected.
+    # Identify the product by name; never use the displayed price as an
+    # actuation anchor.
     extract:
       product_name:
         strategy: adapter_native

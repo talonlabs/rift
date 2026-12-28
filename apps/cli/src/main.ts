@@ -6,7 +6,7 @@ import { cmdDashboard } from "./commands/dashboard.js";
 import { cmdDemo } from "./commands/demo.js";
 import { cmdDiagnose } from "./commands/diagnose.js";
 import { cmdDoctor } from "./commands/doctor.js";
-import { cmdExplore } from "./commands/explore.js";
+import { cmdExplore, redactExploreCliText } from "./commands/explore.js";
 import { cmdImpact } from "./commands/impact.js";
 import { cmdInit } from "./commands/init.js";
 import { cmdKnowledge } from "./commands/knowledge.js";
@@ -27,14 +27,22 @@ function help(): void {
 Usage:
   rift demo [directory] [--port <n>]     (alias: rift quickstart) — offline
                                           fake explore → gate → zero-LLM regression
-  rift doctor [directory] [--project <directory>] [--json]
+  rift doctor [directory] [--project <directory>] [--json] [--real]
   rift init <directory> [--name <project-name>] [--force]
+  rift init <directory> --url <http(s)-url> --goal "<business goal>"
+                        [--expect "<result>"] [--evidence-field <name>]
+                        [--evidence-value <text>]
+                        [--extract-role <role> --extract-name <name>]
+                        [--extract-testid <id>] [--extract-css <selector>]
+                        [--confirm-exploration] [--non-interactive]
+                        [--name <project-name>] [--force]
   rift configure [--project <directory>]
-  rift configure --enable [--provider openai-compatible|openai] --model <model-id>
-                 --api-key-secret <secret-ref> [--base-url <url>]
+  rift configure --enable [--preset openai|deepseek|openrouter|ollama]
+                 [--provider openai-compatible|openai|ollama] --model <model-id>
+                 [--api-key-secret <secret-ref>] [--base-url <url>]
                  [--no-base-url] [--credential <name>] [--project <directory>]
   rift configure --disable [--project <directory>]
-  rift configure --check [--project <directory>]
+  rift configure --check [--live] [--project <directory>]
   rift validate [directory] [--quiet]
   rift compile [scenario] [--check] [--platform web|ios|android|api|performance] [--env <name>] [--project <directory>]
   rift regression [scenario] [--platform web|ios|android|api|performance] [--env <name>] [--project <directory>] [--run-id <id>]
@@ -116,9 +124,14 @@ aggregates multiple project repositories read-only.
 configure edits only rift.yaml framework.ai (enabled/provider/model/base_url)
 and the matching credentials.<name>.secret reference; it never accepts or
 stores a plaintext key. The key value comes from RIFT_SECRET_<SECRET_REF> in
-the environment. Bare configure shows the redacted current config; --check
-verifies schema, BYOK reference, endpoint safety and env presence without
-network calls or writes; --enable requires model + api_key_secret.
+the environment. --preset openai|deepseek|openrouter|ollama fills the
+standard base URL and suggested secret reference; --model stays required.
+Keyless auth is allowed only for loopback Ollama. Bare configure shows the
+redacted current config; --check verifies schema, BYOK reference, endpoint
+safety and env presence without network calls or writes; --check --live
+sends one minimal provider probe and reports latency and token usage.
+--enable requires --model; api_key_secret is required except for loopback
+Ollama.
 
 demo copies the bundled demo-shop project into a fresh directory, installs
 the refund exploration overlay only in that copy, starts the demo server and
@@ -128,6 +141,9 @@ regressions, and leaves evidence plus demo-app/ for reruns. It is labeled
 fake-tested/offline: fake provider + fake agent-browser, no real LLM/Chrome.
 doctor checks Node, bundled assets, optional browser/k6 tooling and, when
 inside a project, profile schema and provider readiness (--json for CI).
+Default doctor stays offline; --real treats a missing browser runtime,
+exploration.allowed: false, and an unconfigured AI provider as readiness
+failures and prints the next commands.
 
 explore (RFC-0002): dry-run by default (resolve + plan + plannedWrites,
 no model/browser/writes); --execute explores gaps semi-automatically and
@@ -145,8 +161,8 @@ async function main(argv: string[]): Promise<number> {
   try {
     if (cmd === "demo" || cmd === "quickstart") return await cmdDemo(rest);
     if (cmd === "doctor") return cmdDoctor(rest);
-    if (cmd === "init") return cmdInit(rest);
-    if (cmd === "configure") return cmdConfigure(rest);
+    if (cmd === "init") return await cmdInit(rest);
+    if (cmd === "configure") return await cmdConfigure(rest);
     if (cmd === "validate") return cmdValidate(rest);
     if (cmd === "compile") return cmdCompile(rest);
     if (cmd === "regression") return await cmdRegression(rest);
@@ -164,7 +180,7 @@ async function main(argv: string[]): Promise<number> {
     if (cmd === "dashboard") return cmdDashboard(rest);
     if (cmd === "workspace") return cmdWorkspace(rest);
   } catch (e) {
-    console.error(`✗ rift ${cmd}: ${(e as Error).message}`);
+    console.error(`✗ rift ${cmd}: ${redactExploreCliText((e as Error).message)}`);
     return 1;
   }
   console.error(`rift: unknown command "${cmd}" (try rift --help)`);

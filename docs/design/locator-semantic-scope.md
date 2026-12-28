@@ -162,3 +162,49 @@ docs/acceptance/conduit-validation.md.
    (**both ACCEPTED as failure findings, declared by maintainer 2026-12-23**).
    Still open: model guidance/selection for the correct
    business item and recoverable navigation.
+
+## Locator anchor stability (PR 1, 2026-12-28)
+
+Dynamic display values and entity identifiers are checked by one
+shared rule in `packages/contracts/src/locator-stability.ts`, used
+by proposal validation, candidate generation, and G4.
+
+- Prefix currency values such as `$29.99` are dynamic, matching G4.
+- Both `name` and `description` are checked.
+- An order id (`ORD-*`) is rejected as a **direct target name**
+  (`role_name` name, `scope_semantic` name, accessible name): it
+  identifies a record, not the control being actuated.
+- The same identifier is allowed as a `scope_semantic`
+  **description** when it identifies the item/row that contains the
+  target (for example `ORD-HISTORY-001 待支付`). Prefer a stable
+  descriptive anchor when synthesizing locators.
+- Exploration persists the framework-resolved locator and
+  `scope.container` that actually executed, so regression can
+  replay a write that was unique only inside a hidden planned
+  container. Hidden container names stay out of unguided prompts.
+
+## Observed-node selection and locator synthesis (PR 2, 2026-12-28)
+
+Exploration observations now carry framework-generated,
+observation-local node IDs (`n12`). These IDs are not agent-browser
+refs, expire with the observation, and are never written to recipes
+or candidates.
+
+The proposer may select a node with a compact proposal. The
+framework synthesizes a persisted locator in this order:
+
+1. unique stable `role_name`
+2. unique stable `test_id`
+3. `scope_semantic` with the nearest stable unique anchor
+4. `scope_semantic` plus an optional descendant `discriminator`
+   (role/name), derived from the already-collected accessibility
+   tree with no extra browser command
+
+The synthesized locator must resolve to exactly the selected node
+before policy evaluation and again immediately before actuation.
+Plain positional indexes are rejected as persisted identity.
+Duplicate anchors that identify the same list item (Sauce Demo
+image alt + visible title) count as one item; anchors in different
+items still fail closed. Mobile implements the same discriminator
+on nested snapshots and rejects the field fail-closed on a flat
+snapshot that cannot evaluate descendants.

@@ -11,9 +11,13 @@
  */
 import { execFile } from "node:child_process";
 import {
-  browserSessionName, cssStringEscape, parseSnapshotTree,
-  resolveSemanticScope, stripIconGlyphs, testIdSelector,
-  type LocatorCandidate,
+  browserSessionName, businessRulesForAction, cssStringEscape,
+  evaluateBusinessPreconditions, evaluateBusinessPostconditions,
+  extractFieldsForPostconditions, extractFieldsForPreconditions,
+  isCssSelector, matchesDiscriminator, parseSnapshotTree,
+  PRECONDITION_FAILED, resolveSemanticScope, stripIconGlyphs,
+  synthesizeStableLocator, testIdSelector,
+  type BusinessPostcondition, type BusinessRule, type LocatorCandidate,
 } from "@rift/contracts";
 import {
   EXPLORE_ACTION_CATEGORIES,
@@ -25,8 +29,13 @@ import {
 } from "./index.js";
 import {
   DefaultExplorationPolicyEngine, classifySideEffect,
+  trustedEffectiveSideEffect,
 } from "./policy.js";
 import { redactUrl, redactUrlsInText } from "./redact.js";
+import {
+  codeFromReason, matchingObservedNodes, type ActionResultCode,
+} from "./recovery.js";
+import { compactObservationSnapshot } from "./observation.js";
 import type { TraceRecorder } from "./trace.js";
 
 export interface BrowserCommandResult {
@@ -44,6 +53,11 @@ export interface AgentBrowserSessionOptions {
   /** Origins exploration may touch; default: baseUrl origin only. */
   allowedOrigins?: string[];
   plannedActions?: PlannedAction[];
+  /** Trusted scenario business rules. Evaluated against the live page
+   *  after policy ALLOW and before write authorization is consumed. */
+  businessRules?: BusinessRule[];
+  /** Trusted business postconditions evaluated after an executed action. */
+  businessPostconditions?: BusinessPostcondition[];
   /** Forwarded to the policy context; see TrustedExplorationContext. */
   plannedMatchMode?: "strict" | "resolved-target";
   /** Project-declared policy rules (environment profile
@@ -123,8 +137,44 @@ function parseJsonData(stdout: string): Record<string, unknown> | undefined {
  *  when they carry children so the proposer can see which controls belong
  *  to the same item; visual-only list markers are dropped. Refs/testids
  *  never enter Observation (RFC §2/§3.5). */
+interface ObservedNodeRecord {
+  ref: string;
+  role: string;
+  name?: string;
+  testId?: string;
+}
+
+function assignObservationIds(
+  snapshotText: string, startAt: number,
+): {
+  idsByRef: Map<string, string>;
+  records: Map<string, ObservedNodeRecord>;
+  nextId: number;
+} {
+  const idsByRef = new Map<string, string>();
+  const records = new Map<string, ObservedNodeRecord>();
+  let next = startAt;
+  const visit = (nodes: ReturnType<typeof parseSnapshotTree>): void => {
+    for (const node of nodes) {
+      if (node.ref) {
+        const id = `n${next++}`;
+        idsByRef.set(node.ref, id);
+        records.set(id, {
+          ref: node.ref,
+          role: node.role === "statictext" ? "text" : node.role,
+          ...(node.name ? { name: node.name } : {}),
+        });
+      }
+      visit(node.children);
+    }
+  };
+  visit(parseSnapshotTree(snapshotText));
+  return { idsByRef, records, nextId: next };
+}
+
 function observationTreeFromSnapshot(
   snapshotText: string, fallback: SemanticNode[],
+  idsByRef: Map<string, string> = new Map(),
 ): SemanticNode[] {
   const mapNodes = (nodes: ReturnType<typeof parseSnapshotTree>): SemanticNode[] => {
     const out: SemanticNode[] = [];
@@ -132,7 +182,9 @@ function observationTreeFromSnapshot(
       if (node.role === "listmarker") continue;
       const children = mapNodes(node.children);
       if (!node.name && children.length === 0) continue;
+      const id = node.ref ? idsByRef.get(node.ref) : undefined;
       out.push({
+        ...(id ? { id } : {}),
         role: node.role === "statictext" ? "text" : node.role,
         ...(node.name ? { accessibleName: node.name } : {}),
         ...(children.length > 0 ? { children } : {}),
@@ -185,6 +237,9 @@ export class AgentBrowserExplorationSession implements ExplorationSession {
   private sessionName = "rift-explore";
   private currentUrl = "";
   private observationCount = 0;
+  private nextObservationNodeId = 1;
+  private observedNodes = new Map<string, ObservedNodeRecord>();
+  private lastObservation: Observation | undefined;
   private readonly events: ExplorationTrace["events"] = [];
   private secrets: string[] = [];
 
@@ -358,6 +413,14 @@ export class AgentBrowserExplorationSession implements ExplorationSession {
     }
     this.observationCount += 1;
     const { nodes, text } = await this.snapshot();
+    const assigned = assignObservationIds(text, this.nextObservationNodeId);
+    this.nextObservationNodeId = assigned.nextId;
+    this.observedNodes = assigned.records;
+    for (const node of nodes) {
+      const id = assigned.idsByRef.get(node.ref);
+      const record = id ? this.observedNodes.get(id) : undefined;
+      if (record && node.testId) record.testId = node.testId;
+    }
     const observationNodes = [...nodes, ...parseStaticTextNodes(text)];
     const fields: Record<string, string> = {};
     for (const node of observationNodes) {
@@ -389,7 +452,23 @@ export class AgentBrowserExplorationSession implements ExplorationSession {
       ...(node.accessibleName ? { accessibleName: node.accessibleName } : {}),
       ...(node.container ? { container: node.container } : {}),
     }));
-    const snapshot = observationTreeFromSnapshot(text, flatObservation);
+    const rawSnapshot = observationTreeFromSnapshot(
+      text, flatObservation, assigned.idsByRef);
+    const compacted = compactObservationSnapshot(rawSnapshot);
+    const snapshot = compacted.snapshot;
+    if (compacted.truncation.truncated) {
+      const keptIds = new Set(
+        snapshot.flatMap(function collect(node: SemanticNode): string[] {
+          return [
+            ...(node.id ? [node.id] : []),
+            ...(node.children ?? []).flatMap(collect),
+          ];
+        }),
+      );
+      this.observedNodes = new Map(
+        [...this.observedNodes.entries()].filter(([id]) => keptIds.has(id)),
+      );
+    }
     const observation: Observation = {
       // Display/prompt URL is redacted; this.currentUrl stays real
       // for internal policy/allowlist decisions only.
@@ -398,13 +477,38 @@ export class AgentBrowserExplorationSession implements ExplorationSession {
       fields,
       ...(screenshotRef ? { screenshotRef } : {}),
       observedAt: this.now().toISOString(),
+      observationId: this.observationCount,
+      ...(compacted.truncation.truncated
+        ? { truncated: true, truncation: compacted.truncation } : {}),
     };
     this.record("observation", {
       url: observation.url,
       nodeCount: countSemanticNodes(observation.snapshot),
       fields: Object.keys(fields),
+      truncated: compacted.truncation.truncated,
+      ...(compacted.truncation.truncated
+        ? { truncation: compacted.truncation } : {}),
     });
+    this.lastObservation = observation;
     return observation;
+  }
+
+  private resultCode(
+    status: ActionResult["status"], reason: string | undefined,
+    fallback?: ActionResultCode,
+  ): ActionResultCode {
+    return fallback ?? codeFromReason(status, reason);
+  }
+
+  private observedMatches(
+    action: ExploreAction,
+  ): ActionResult["matchingNodes"] {
+    const snapshot = this.lastObservation?.snapshot ?? [];
+    const role = action.target.semantic.role;
+    const name = action.target.semantic.accessible_name
+      ?? action.target.locatorCandidates.find((c) => c.name)?.name;
+    const matches = matchingObservedNodes(snapshot, role, name);
+    return matches.length > 0 ? matches : undefined;
   }
 
   /**
@@ -523,6 +627,8 @@ export class AgentBrowserExplorationSession implements ExplorationSession {
   /** Count-before-act resolution over locator candidates in scope. */
   private async locate(action: ExploreAction): Promise<{
     node?: SnapshotNode; matches: number;
+    locator?: LocatorCandidate;
+    rejectedLocators?: LocatorCandidate[];
   }> {
     const container = action.target.scope?.container;
     let nodes: SnapshotNode[];
@@ -536,15 +642,24 @@ export class AgentBrowserExplorationSession implements ExplorationSession {
       ({ nodes, text: snapshotText } = await this.snapshot());
     }
     let ambiguous = 0;
+    const rejectedLocators: LocatorCandidate[] = [];
     for (const candidate of action.target.locatorCandidates) {
       const hits = this.matchCandidate(nodes, candidate, snapshotText);
       if (hits.length === 1) {
         const hit = hits[0];
         if (hit) {
-          return await this.resolveDeclaredContainer(action, hit, candidate);
+          const resolved = await this.resolveDeclaredContainer(
+            action, hit, candidate);
+          return {
+            ...resolved, locator: candidate,
+            ...(rejectedLocators.length > 0 ? { rejectedLocators } : {}),
+          };
         }
       }
-      if (hits.length > 1) ambiguous = Math.max(ambiguous, hits.length);
+      if (hits.length > 1) {
+        ambiguous = Math.max(ambiguous, hits.length);
+        rejectedLocators.push(candidate);
+      }
       // test_id candidates without snapshot hints: count via selector.
       if (candidate.strategy === "test_id" && candidate.value
         && !nodes.some((n) => n.testId)) {
@@ -553,7 +668,7 @@ export class AgentBrowserExplorationSession implements ExplorationSession {
         const data = parseJsonData(r.stdout);
         const count = typeof data?.count === "number" ? data.count : 0;
         if (count === 1) {
-          return await this.resolveDeclaredContainer(action, {
+          const resolved = await this.resolveDeclaredContainer(action, {
             ref: "",
             role: action.target.semantic.role,
             ...(action.target.semantic.accessible_name
@@ -561,15 +676,39 @@ export class AgentBrowserExplorationSession implements ExplorationSession {
             ...(container ? { container } : {}),
             testId: candidate.value,
           }, candidate);
+          return {
+            ...resolved, locator: candidate,
+            ...(rejectedLocators.length > 0 ? { rejectedLocators } : {}),
+          };
         }
-        if (count > 1) ambiguous = Math.max(ambiguous, count);
+        if (count > 1) {
+          ambiguous = Math.max(ambiguous, count);
+          rejectedLocators.push(candidate);
+        }
       }
     }
     if (ambiguous > 0) {
       const planned = await this.resolveAmbiguousPlannedContainer(action);
+      if (planned?.node && planned.matches === 1) {
+        const name = planned.node.accessibleName
+          ?? action.target.semantic.accessible_name;
+        const locator: LocatorCandidate = {
+          strategy: "role_name",
+          role: planned.node.role || action.target.semantic.role,
+          ...(name ? { name } : {}),
+          exact: true,
+        };
+        return {
+          ...planned, locator,
+          ...(rejectedLocators.length > 0 ? { rejectedLocators } : {}),
+        };
+      }
       if (planned) return planned;
     }
-    return { matches: ambiguous };
+    return {
+      matches: ambiguous,
+      ...(rejectedLocators.length > 0 ? { rejectedLocators } : {}),
+    };
   }
 
   private matchCandidate(
@@ -578,12 +717,20 @@ export class AgentBrowserExplorationSession implements ExplorationSession {
   ): SnapshotNode[] {
     if (candidate.strategy === "role_name") {
       const exact = candidate.exact !== false;
-      return nodes.filter((n) =>
+      const hits = nodes.filter((n) =>
         n.role.toLowerCase() === (candidate.role ?? "").toLowerCase()
         && (exact
           ? n.accessibleName === candidate.name
           : (n.accessibleName ?? "").toLowerCase()
             .includes((candidate.name ?? "").toLowerCase())));
+      if (!candidate.discriminator || !snapshotText) return hits;
+      const treeHits = parseSnapshotTree(snapshotText)
+        .flatMap(function walk(node): typeof node[] {
+          return [node, ...node.children.flatMap(walk)];
+        })
+        .filter((node) => hits.some((hit) => hit.ref === node.ref)
+          && matchesDiscriminator(node, candidate));
+      return hits.filter((hit) => treeHits.some((node) => node.ref === hit.ref));
     }
     if (candidate.strategy === "test_id") {
       return nodes.filter((n) => n.testId === candidate.value);
@@ -604,6 +751,53 @@ export class AgentBrowserExplorationSession implements ExplorationSession {
     // adapter_native is not an actuation identity for exploration;
     // the LLM must propose role_name/test_id/scope_semantic.
     return [];
+  }
+
+  private async resolveObservedNode(
+    action: ExploreAction,
+  ): Promise<{
+    node?: SnapshotNode; matches: number;
+    locator?: LocatorCandidate;
+    rejectedLocators?: LocatorCandidate[];
+    reason?: string;
+  }> {
+    const id = action.observedNode ?? "";
+    const record = this.observedNodes.get(id);
+    if (!record) {
+      return {
+        matches: 0,
+        reason: `stale or unknown observation node id "${id}"; `
+          + "the id expired with its observation and nothing was executed",
+      };
+    }
+    const { nodes, text } = await this.snapshot();
+    const current = nodes.find((n) => n.ref === record.ref)
+      ?? nodes.find((n) => n.role === record.role
+        && n.accessibleName === record.name
+        && (!record.testId || n.testId === record.testId));
+    if (!current) {
+      return {
+        matches: 0,
+        reason: `observed node "${id}" is no longer present; nothing was executed`,
+      };
+    }
+    const synthesized = synthesizeStableLocator(text, {
+      ref: current.ref, ...(current.testId ? { testId: current.testId } : {}),
+    });
+    if (!synthesized.ok) {
+      return { matches: 0, reason: synthesized.reason };
+    }
+    const hits = this.matchCandidate(nodes, synthesized.locator, text);
+    if (hits.length !== 1 || hits[0]?.ref !== current.ref) {
+      return {
+        matches: hits.length,
+        reason: hits.length > 1
+          ? `synthesized locator matched ${hits.length} nodes; refusing to click the first`
+          : "synthesized locator did not resolve to the selected node",
+        locator: synthesized.locator,
+      };
+    }
+    return { node: hits[0], matches: 1, locator: synthesized.locator };
   }
 
   private resolveInput(action: ExploreAction): string {
@@ -629,24 +823,25 @@ export class AgentBrowserExplorationSession implements ExplorationSession {
 
   async performAction(action: ExploreAction): Promise<ActionResult> {
     if (!this.context) throw new Error("exploration session not started");
-    const kind = action.action.kind;
+    let current = action;
+    const kind = current.action.kind;
     if (!(kind in EXPLORE_ACTION_CATEGORIES)) {
       const reason = `action kind "${kind}" is not in the Web Explore MVP whitelist`;
-      this.record("deny", { action: sanitizedAction(action), reason });
-      return { status: "DENIED", reason };
+      this.record("deny", { action: sanitizedAction(current), reason });
+      return { status: "DENIED", reason, code: "POLICY_BLOCKED" };
     }
     try {
       this.currentUrl = await this.readUrl();
     } catch {
       const reason = "current browser URL could not be verified; "
         + "pausing without collecting page content";
-      this.record("pause", { action: sanitizedAction(action), reason });
-      return { status: "PAUSED_FOR_HUMAN", reason };
+      this.record("pause", { action: sanitizedAction(current), reason });
+      return { status: "PAUSED_FOR_HUMAN", reason, code: "URL_UNREADABLE" };
     }
     if (!this.originAllowed(this.currentUrl)) {
       const reason = `current origin is outside the allowlist (${redactUrl(this.currentUrl)}); paused without collecting page content`;
-      this.record("pause", { action: sanitizedAction(action), reason });
-      return { status: "PAUSED_FOR_HUMAN", reason };
+      this.record("pause", { action: sanitizedAction(current), reason });
+      return { status: "PAUSED_FOR_HUMAN", reason, code: "ORIGIN_VIOLATION" };
     }
     // Press binding (PR #10): the verified agent-browser surface has
     // only a page-level `press <key>`; there is no target-level key
@@ -656,30 +851,77 @@ export class AgentBrowserExplorationSession implements ExplorationSession {
     // Targeted press pauses fail-closed; untargeted navigation keys
     // remain page-level L-READ, submit-capable keys (Enter) stay
     // UNKNOWN in policy classification.
-    if (kind === "press" && action.target.locatorCandidates.length > 0) {
+    if (kind === "press" && current.target.locatorCandidates.length > 0) {
       const reason = "target-level press is not supported by the verified "
         + "agent-browser surface (page-level press only, focus unverified); "
         + "refusing to spend target authorization on a global key event";
-      this.record("pause", { action: sanitizedAction(action), reason });
-      return { status: "PAUSED_FOR_HUMAN", reason };
+      this.record("pause", { action: sanitizedAction(current), reason });
+      return { status: "PAUSED_FOR_HUMAN", reason, code: "POLICY_BLOCKED" };
     }
 
     // Resolve the actual target first (count-before-act): policy
     // adjudicates the resolved node, not the LLM's claim.
-    let located: { node?: SnapshotNode; matches: number } = { matches: 0 };
+    let located: {
+      node?: SnapshotNode; matches: number;
+      locator?: LocatorCandidate;
+      rejectedLocators?: LocatorCandidate[];
+    } = { matches: 0 };
     const needsTarget = kind === "click" || kind === "fill"
       || kind === "wait_visible" || kind === "assert";
     if (needsTarget) {
-      located = await this.locate(action);
+      if (current.observedNode) {
+        const observed = await this.resolveObservedNode(current);
+        if (observed.reason && (observed.matches !== 1 || !observed.node)) {
+          this.record("action", {
+            action: sanitizedAction(current),
+            reason: observed.reason, matches: observed.matches,
+          });
+          return {
+            status: "FAILED", reason: observed.reason,
+            matches: observed.matches,
+            code: this.resultCode("FAILED", observed.reason,
+              observed.matches > 1 ? "AMBIGUOUS" : undefined),
+            ...(observed.matches > 1
+              ? { matchingNodes: this.observedMatches(current) } : {}),
+          };
+        }
+        located = observed;
+        if (observed.node && observed.locator) {
+          const resolved = await this.resolveDeclaredContainer(
+            current, observed.node, observed.locator);
+          located = { ...observed, ...resolved };
+        }
+        current = {
+          ...current,
+          target: {
+            ...current.target,
+            semantic: {
+              role: located.node?.role ?? current.target.semantic.role,
+              ...(located.node?.accessibleName
+                ? { accessible_name: located.node.accessibleName } : {}),
+              purpose: current.target.semantic.purpose,
+            },
+            locatorCandidates: located.locator
+              ? [located.locator] : current.target.locatorCandidates,
+          },
+        };
+      } else {
+        located = await this.locate(current);
+      }
       if (located.matches !== 1 || !located.node) {
         const reason = located.matches > 1
           ? `ambiguous target: ${located.matches} matches in scope; narrow scope or change anchor (never click the first)`
           : "target not found in current snapshot";
         const status = located.matches > 1 ? "PAUSED_FOR_HUMAN" : "FAILED";
         this.record(status === "PAUSED_FOR_HUMAN" ? "pause" : "action", {
-          action: sanitizedAction(action), reason, matches: located.matches,
+          action: sanitizedAction(current), reason, matches: located.matches,
         });
-        return { status, reason, matches: located.matches };
+        return {
+          status, reason, matches: located.matches,
+          code: located.matches > 1 ? "AMBIGUOUS" : "TARGET_NOT_FOUND",
+          ...(located.matches > 1
+            ? { matchingNodes: this.observedMatches(current) } : {}),
+        };
       }
     }
 
@@ -707,56 +949,115 @@ export class AgentBrowserExplorationSession implements ExplorationSession {
       actualSideEffectLevel: "UNKNOWN",
     };
     baseContext.actualSideEffectLevel =
-      classifySideEffect(action, baseContext).level;
-    const human = this.options.humanClassification?.(action, baseContext);
+      classifySideEffect(current, baseContext).level;
+    const human = this.options.humanClassification?.(current, baseContext);
     const trusted: TrustedExplorationContext = {
       ...baseContext,
       ...(human ? { humanClassification: human } : {}),
     };
 
-    const decision = await this.policy.evaluate(action, trusted);
+    const decision = await this.policy.evaluate(current, trusted);
     this.record("policy_decision", {
-      action: sanitizedAction(action),
+      action: sanitizedAction(current),
       decision: decision.decision,
       ...(decision.decision !== "ALLOW" ? { reason: decision.reason } : {}),
       sideEffectLevel: trusted.actualSideEffectLevel,
     });
     if (decision.decision === "DENY") {
-      this.record("deny", { action: sanitizedAction(action), reason: decision.reason });
-      return { status: "DENIED", reason: decision.reason, matches: located.matches };
+      this.record("deny", { action: sanitizedAction(current), reason: decision.reason });
+      return {
+        status: "DENIED", reason: decision.reason, matches: located.matches,
+        code: this.resultCode("DENIED", decision.reason),
+      };
     }
     if (decision.decision === "PAUSE_FOR_HUMAN") {
-      this.record("pause", { action: sanitizedAction(action), reason: decision.reason });
+      this.record("pause", { action: sanitizedAction(current), reason: decision.reason });
       return {
         status: "PAUSED_FOR_HUMAN", reason: decision.reason,
         matches: located.matches,
+        code: this.resultCode("PAUSED_FOR_HUMAN", decision.reason),
       };
     }
+    const applicable = businessRulesForAction(this.options.businessRules, {
+      kind,
+      ...(resolvedTarget?.accessibleName
+        ? { accessibleName: resolvedTarget.accessibleName } : {}),
+      ...(resolvedTarget?.role ? { role: resolvedTarget.role } : {}),
+    });
+    if (applicable.length > 0) {
+      const evidence = await this.extractPreconditionEvidence(applicable);
+      const checked = evaluateBusinessPreconditions(applicable, evidence);
+      if (!checked.ok) {
+        this.record("deny", {
+          action: sanitizedAction(current),
+          code: PRECONDITION_FAILED,
+          reason: checked.reason,
+          evidence,
+        });
+        return {
+          status: "DENIED", reason: checked.reason,
+          code: "PRECONDITION_FAILED", matches: located.matches,
+        };
+      }
+    }
     const consumed = this.policy.consumeAuthorization(
-      decision.authorizationId, action, trusted);
+      decision.authorizationId, current, trusted);
     if (!consumed.ok) {
       const reason = `authorization consumption failed: ${consumed.reason ?? "unknown"}`;
-      this.record("deny", { action: sanitizedAction(action), reason });
-      return { status: "DENIED", reason, matches: located.matches };
+      this.record("deny", { action: sanitizedAction(current), reason });
+      return {
+        status: "DENIED", reason, matches: located.matches,
+        code: "AUTHORIZATION_FAILED",
+      };
     }
 
     try {
-      await this.execute(action, located.node);
+      if (needsTarget && located.locator) {
+        const rechecked = await this.locate({
+          ...current,
+          target: {
+            ...current.target,
+            locatorCandidates: [located.locator],
+          },
+        });
+        if (rechecked.matches !== 1 || !rechecked.node
+          || (located.node?.ref && rechecked.node.ref
+            && rechecked.node.ref !== located.node.ref)) {
+          const reason = "page changed before actuation; synthesized "
+            + "locator no longer uniquely resolves to the selected node";
+          this.record("action", {
+            action: sanitizedAction(current), reason,
+            matches: rechecked.matches,
+          });
+          return {
+            status: "FAILED", reason, matches: rechecked.matches,
+            code: rechecked.matches > 1 ? "AMBIGUOUS" : "STALE_NODE",
+            ...(rechecked.matches > 1
+              ? { matchingNodes: this.observedMatches(current) } : {}),
+          };
+        }
+        located = { ...located, node: rechecked.node };
+      }
+      await this.execute(current, located.node);
     } catch (e) {
       const reason = this.scrub((e as Error).message);
       this.record("action", {
-        action: sanitizedAction(action), status: "FAILED", reason,
+        action: sanitizedAction(current), status: "FAILED", reason,
       });
-      return { status: "FAILED", reason, matches: located.matches };
+      return {
+        status: "FAILED", reason, matches: located.matches,
+        code: "EXECUTION_FAILED",
+      };
     }
     try {
       this.currentUrl = await this.readUrl();
     } catch {
       const reason = "post-action browser URL could not be verified; "
         + "pausing without collecting page content";
-      this.record("pause", { action: sanitizedAction(action), reason });
+      this.record("pause", { action: sanitizedAction(current), reason });
       return {
         status: "PAUSED_FOR_HUMAN", reason, matches: located.matches,
+        code: "URL_UNREADABLE",
       };
     }
     // Post-action origin re-validation FIRST (PR #10): a redirect out
@@ -764,17 +1065,151 @@ export class AgentBrowserExplorationSession implements ExplorationSession {
     // is never observed/snapshotted/screenshotted.
     if (!this.originAllowed(this.currentUrl)) {
       const reason = `post-action origin ${redactUrl(this.currentUrl)} is outside the allowlist; paused without collecting page content`;
-      this.record("pause", { action: sanitizedAction(action), reason });
+      this.record("pause", { action: sanitizedAction(current), reason });
       return {
         status: "PAUSED_FOR_HUMAN", reason, matches: located.matches,
+        code: "ORIGIN_VIOLATION",
       };
     }
     const observation = await this.observe();
     this.record("action", {
-      action: sanitizedAction(action), status: "EXECUTED",
+      action: sanitizedAction(current), status: "EXECUTED",
       matches: located.matches, url: redactUrl(this.currentUrl),
     });
-    return { status: "EXECUTED", matches: located.matches, observation };
+    if (this.options.businessPostconditions?.length) {
+      const evidence = await this.extractPostconditionEvidence(
+        this.options.businessPostconditions);
+      const checked = evaluateBusinessPostconditions(
+        this.options.businessPostconditions, evidence);
+      if (checked.rejected) {
+        this.record("deny", {
+          action: sanitizedAction(current),
+          code: "BUSINESS_REJECTED",
+          reason: checked.reason,
+          evidence,
+        });
+        const trustedLevel = trustedEffectiveSideEffect(current, trusted);
+        return {
+          status: "EXECUTED",
+          code: "BUSINESS_REJECTED",
+          reason: checked.reason,
+          matches: located.matches,
+          observation,
+          trustedSideEffectLevel: trustedLevel,
+          executedWrite: trustedLevel === "L-WRITE",
+        };
+      }
+    }
+    const resolvedScope = {
+      ...(current.target.scope ?? {}),
+      ...(located.node?.container
+        ? { container: located.node.container } : {}),
+    };
+    const trustedLevel = trustedEffectiveSideEffect(current, trusted);
+    return {
+      status: "EXECUTED", code: "EXECUTED",
+      matches: located.matches, observation,
+      trustedSideEffectLevel: trustedLevel,
+      executedWrite: trustedLevel === "L-WRITE",
+      ...(Object.keys(resolvedScope).length > 0
+        ? { resolvedScope } : {}),
+      ...(located.locator ? { resolvedLocator: located.locator } : {}),
+      ...(located.rejectedLocators?.length
+        ? { rejectedLocators: located.rejectedLocators } : {}),
+    };
+  }
+
+  /** Extract declared assertion/postcondition evidence from the live
+   *  page. Selectors stay inside the session and never enter
+   *  Observation or the proposer prompt. */
+  async extractEvidence(
+    extract: Record<string, LocatorCandidate>,
+  ): Promise<Record<string, string>> {
+    const evidence: Record<string, string> = {};
+    for (const [field, candidate] of Object.entries(extract)) {
+      const text = await this.readLocatorText(candidate);
+      if (text) evidence[field] = text;
+    }
+    return evidence;
+  }
+
+  private async extractPostconditionEvidence(
+    rules: BusinessPostcondition[],
+  ): Promise<Record<string, string>> {
+    const extract = extractFieldsForPostconditions(rules);
+    const evidence: Record<string, string> = {};
+    for (const [field, candidate] of Object.entries(extract)) {
+      const text = await this.readLocatorText(candidate);
+      if (text) evidence[field] = text;
+    }
+    return evidence;
+  }
+
+  private async extractPreconditionEvidence(
+    rules: BusinessRule[],
+  ): Promise<Record<string, string>> {
+    const extract = extractFieldsForPreconditions(rules);
+    const evidence: Record<string, string> = {};
+    for (const [field, candidate] of Object.entries(extract)) {
+      const text = await this.readLocatorText(candidate);
+      if (text) evidence[field] = text;
+    }
+    return evidence;
+  }
+
+  private async readLocatorText(
+    candidate: LocatorCandidate,
+  ): Promise<string | undefined> {
+    try {
+      if (candidate.strategy === "adapter_native") {
+        const selector = candidate.value ?? "";
+        if (!isCssSelector(selector)) return undefined;
+        const count = await this.countSelector(selector);
+        if (count !== 1) return undefined;
+        return await this.readText(selector);
+      }
+      if (candidate.strategy === "test_id" && candidate.value) {
+        const selector = testIdSelector(candidate.value);
+        const count = await this.countSelector(selector);
+        if (count !== 1) return undefined;
+        return await this.readText(selector);
+      }
+      const located = await this.locate({
+        intent: "extract business precondition evidence",
+        action: { kind: "assert" },
+        target: {
+          semantic: {
+            role: candidate.role ?? "generic",
+            purpose: "extract business precondition evidence",
+          },
+          locatorCandidates: [candidate],
+        },
+        expectedSideEffect: "L-READ",
+      });
+      if (located.matches !== 1 || !located.node) return undefined;
+      if (located.node.ref) return await this.readText(`@${located.node.ref}`);
+      if (located.node.testId) {
+        return await this.readText(testIdSelector(located.node.testId));
+      }
+      return located.node.accessibleName;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private async countSelector(selector: string): Promise<number> {
+    const r = await this.run(["get", "count", selector, "--json"]);
+    if (r.code !== 0) return 0;
+    const data = parseJsonData(r.stdout);
+    return typeof data?.count === "number" ? data.count : 0;
+  }
+
+  private async readText(selector: string): Promise<string | undefined> {
+    const r = await this.run(["get", "text", selector, "--json"]);
+    if (r.code !== 0) return undefined;
+    const data = parseJsonData(r.stdout);
+    const text = typeof data?.text === "string" ? data.text.trim() : "";
+    return text || undefined;
   }
 
   private async execute(

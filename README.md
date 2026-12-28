@@ -36,11 +36,11 @@ Requires Node.js >= 20 and npm. The first run downloads the package from npm.
 npx @talonlabs/rift demo
 ```
 
-The demo takes about **8 seconds** (7.6 seconds in our run of `@talonlabs/rift@0.1.0`; download time and hardware affect the total). It is **offline and fake-tested**, using a scripted fake provider and a fake browser, with **zero LLM calls**. No API key, Chrome, or source checkout is needed. To skip the npm confirmation prompt, use `npx --yes @talonlabs/rift@0.1.0 demo`.
+The demo takes about **8 seconds** (7.6 seconds in our run of `@talonlabs/rift@0.2.0`; download time and hardware affect the total). It is **offline and fake-tested**, using a scripted fake provider and a fake browser, with **zero LLM calls**. No API key, Chrome, or source checkout is needed. To skip the npm confirmation prompt, use `npx --yes @talonlabs/rift@0.2.0 demo`.
 
 ![RIFT demo: offline fake-tested pipeline walkthrough](docs/assets/demo.gif)
 
-*Rendered from the captured output of `npx --yes @talonlabs/rift@0.1.0 demo`, using a scripted fake provider and fake agent-browser. Selected output lines are shown; long identifiers and lines are shortened, and playback is retimed for readability.*
+*Rendered from the captured output of `npx --yes @talonlabs/rift@0.2.0 demo`, using a scripted fake provider and fake agent-browser. Selected output lines are shown; long identifiers and lines are shortened, and playback is retimed for readability.*
 
 `rift demo` copies the bundled `demo-shop` project, installs the refund exploration gap **only in that copy**, and walks through the full loop:
 
@@ -53,7 +53,7 @@ The demo takes about **8 seconds** (7.6 seconds in our run of `@talonlabs/rift@0
 <details>
 <summary>Show demo console output</summary>
 
-Representative output (trimmed, paths/ids elided; completion time from an anonymous run of `@talonlabs/rift@0.1.0`):
+Representative output (trimmed, paths/ids elided; completion time from an anonymous run of `@talonlabs/rift@0.2.0`):
 
 ```console
 ▶ RIFT demo: <working-directory>/rift-demo
@@ -104,7 +104,7 @@ The demo uses the **guided** Step 5 overlay (`mode: guided` in the full output: 
 
 ### Install from npm
 
-[`@talonlabs/rift@0.1.0`](https://www.npmjs.com/package/@talonlabs/rift) is available on npm and installs the `rift` binary. pnpm is not needed.
+[`@talonlabs/rift@0.2.0`](https://www.npmjs.com/package/@talonlabs/rift) is available on npm and installs the `rift` binary. pnpm is not needed.
 
 ```bash
 npm install --global @talonlabs/rift

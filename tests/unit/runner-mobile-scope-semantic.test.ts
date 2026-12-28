@@ -216,4 +216,36 @@ describe("mobile scope_semantic vs fake agent-device", () => {
     expect(log).not.toContain('"target":"add-apple"');
     expect(log).not.toContain('"ambiguous":true');
   }, 30_000);
+
+  it("rejects a discriminator on a flat snapshot fail-closed", () => {
+    const nodes = parseSnapshotNodes({
+      nodes: [
+        { ref: "@e1", role: "button", label: "Save" },
+        { ref: "@e2", role: "button", label: "Save" },
+      ],
+    });
+    expect(() => countMatches(nodes, {
+      strategy: "role_name", role: "button", name: "Save", exact: true,
+      discriminator: { role: "img" },
+    })).toThrow(/discriminator/);
+  });
+
+  it("applies a descendant discriminator on a nested snapshot", () => {
+    const nodes = parseSnapshotNodes({
+      nodes: [
+        {
+          ref: "@e1", role: "button", label: "View details",
+          children: [{ ref: "@e2", role: "img", label: "Backpack" }],
+        },
+        {
+          ref: "@e3", role: "button", label: "View details",
+          children: [{ ref: "@e4", role: "text", label: "Backpack" }],
+        },
+      ],
+    });
+    expect(countMatches(nodes, {
+      strategy: "role_name", role: "button", name: "View details", exact: true,
+      discriminator: { role: "img" },
+    })).toBe(1);
+  });
 });

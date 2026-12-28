@@ -3,7 +3,8 @@ import { type SchemaName, validate } from "@rift/schema";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
-import { loadDir, loadProject, validateByokSecret } from "../project.js";
+import { extractionPreflightProblems } from "../lib/extraction-preflight.js";
+import { loadDir, loadProject, validateAiProviderAuth } from "../project.js";
 
 export function cmdValidate(args: string[]): number {
   const root = resolve(args.find((a) => !a.startsWith("--")) ?? ".");
@@ -32,7 +33,7 @@ export function cmdValidate(args: string[]): number {
     }
   }
   if (Object.keys(creds).length > 0 && failures === 0) ok("credentials use secret references only");
-  for (const problem of validateByokSecret(profile)) bad(`rift.yaml ${problem}`);
+  for (const problem of validateAiProviderAuth(profile)) bad(`rift.yaml ${problem}`);
 
   const kinds: Array<[string, SchemaName]> = [
     ["capabilities", "capability"], ["scenarios", "scenario"],
@@ -144,6 +145,17 @@ export function cmdValidate(args: string[]): number {
     const sid = c.data.scenario;
     if (typeof sid === "string" && !scenarioIds.has(sid)) {
       bad(`${c.file} references missing scenario "${sid}"`);
+    }
+  }
+  // Extraction strategies the selected runner cannot execute fail here,
+  // before compile/regression/explore would discover them at runtime.
+  if (failures === 0) {
+    try {
+      for (const problem of extractionPreflightProblems(loadProject(root))) {
+        bad(problem);
+      }
+    } catch (e) {
+      bad(`extraction preflight failed: ${(e as Error).message}`);
     }
   }
   if (failures === 0) {

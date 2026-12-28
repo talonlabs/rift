@@ -37,6 +37,7 @@ environments:
           - "Reset App State"
           - "Cancel"
           - "Cart"
+          - "Purchase"
         write_terms:
           - "Checkout"
           - "Continue"
@@ -45,6 +46,7 @@ environments:
           - "Remove"
           - "Logout"
           - "Reset App State"
+          - "Purchase"
         read_terms:
           - "View details"
           - "Back to products"
@@ -55,6 +57,41 @@ environments:
           - "/"
           - "/inventory.html"
           - "/inventory-item.html?id=4"
+  fixture:
+    baseUrl: http://127.0.0.1:4174/
+    exploration:
+      allowed: true
+      policy:
+        deny_terms:
+          - "Checkout"
+          - "Continue"
+          - "Finish"
+          - "Add to cart"
+          - "Remove"
+          - "Logout"
+          - "Reset App State"
+          - "Cancel"
+          - "Cart"
+          - "Purchase"
+        write_terms:
+          - "Checkout"
+          - "Continue"
+          - "Finish"
+          - "Add to cart"
+          - "Remove"
+          - "Logout"
+          - "Reset App State"
+          - "Purchase"
+        read_terms:
+          - "View details"
+          - "Back to products"
+        read_roles:
+          - "link"
+          - "tab"
+        read_paths:
+          - "/"
+          - "/inventory.html"
+          - "/cart.html"
 credentials:
   username:
     secret: saucedemo-username

@@ -1,0 +1,6 @@
+id: catalog.view
+name: View catalog item
+purpose: Open a catalog item and verify its title and price
+tags: [catalog, read]
+preconditions: [catalog_listed]
+postconditions: [item_viewed]

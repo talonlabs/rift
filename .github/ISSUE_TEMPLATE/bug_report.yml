@@ -1,0 +1,88 @@
+name: Bug report
+description: Report a RIFT defect with a minimal reproduction and honest evidence labels.
+title: "bug: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug. Please follow [CONTRIBUTING.md](https://github.com/talonlabs/rift/blob/main/CONTRIBUTING.md).
+
+        Do **not** include secrets, tokens, credentials, or personal data. For security vulnerabilities, use private reporting in [SECURITY.md](https://github.com/talonlabs/rift/blob/main/SECURITY.md) instead of a public issue.
+  - type: textarea
+    id: command
+    attributes:
+      label: Command
+      description: The exact command that failed, including flags.
+      placeholder: node apps/cli/dist/main.js validate ./my-project
+    validations:
+      required: true
+  - type: input
+    id: rift-version
+    attributes:
+      label: RIFT version
+      description: Output of `rift --version`, or the git commit if you are running from a source checkout.
+      placeholder: 0.1.0
+    validations:
+      required: true
+  - type: input
+    id: node-version
+    attributes:
+      label: Node version
+      description: Output of `node --version`. RIFT requires Node.js >= 20.
+      placeholder: v24.0.0
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal reproduction
+      description: Project files, commit, or a short sequence that reproduces the problem. Redact secrets.
+      placeholder: |
+        1. rift init /tmp/repro
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: Include the real error output. Do not rewrite a failure as a pass.
+    validations:
+      required: true
+  - type: dropdown
+    id: environment
+    attributes:
+      label: Target environment
+      description: Keep fake/local results separate from real-environment results.
+      options:
+        - Fake / fixture (offline fake CLI or local stub)
+        - Local real process (localhost server, local browser, or local device)
+        - Real external environment
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs and evidence
+      description: Paste relevant logs or evidence indexes after redacting secrets and personal data.
+      render: shell
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues and did not find a duplicate.
+          required: true
+        - label: I redacted secrets, tokens, credentials, and personal data.
+          required: true
+        - label: This is not a security vulnerability. Security reports go through SECURITY.md private reporting.
+          required: true

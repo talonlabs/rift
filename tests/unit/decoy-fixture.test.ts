@@ -61,9 +61,9 @@ describe("decoy fixture duplicates", () => {
     const script = readFileSync(
       resolve("scripts/explore-unguided-decoy.sh"), "utf8");
     expect(decoyAssertion).toContain('orders_count: "3"');
-    expect(script).toContain(
-      'cp examples/demo-shop-decoy/assertions/orders.listed.yaml \\\n'
-      + '  "$PROJECT/assertions/orders.listed.yaml"');
+    expect(script).toContain("DECOY_FIXTURE:-v2");
+    expect(script).toContain('DECOY_DIR="examples/demo-shop-decoy"');
+    expect(script).toContain('cp "$DECOY_DIR/assertions/orders.listed.yaml"');
   });
 });
 

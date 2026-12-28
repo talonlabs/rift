@@ -104,17 +104,56 @@ function subtree(node: SnapshotTreeNode): SnapshotTreeNode[] {
   return [...walk(node)];
 }
 
+function normalizeRole(role: string): string {
+  const lowered = role.toLowerCase();
+  if (lowered === "statictext") return "text";
+  if (lowered === "image") return "img";
+  return lowered;
+}
+
+/** True when `node` has a descendant matching the discriminator. */
+export function matchesDiscriminator(
+  node: SnapshotTreeNode, candidate: LocatorCandidate,
+): boolean {
+  const disc = candidate.discriminator;
+  if (!disc || (!disc.role && !disc.name)) return true;
+  const visit = (current: SnapshotTreeNode): boolean => {
+    for (const child of current.children) {
+      const roleOk = !disc.role
+        || normalizeRole(child.role) === normalizeRole(disc.role);
+      const nameOk = disc.name === undefined || child.name === disc.name;
+      if (roleOk && nameOk) return true;
+      if (visit(child)) return true;
+    }
+    return false;
+  };
+  return visit(node);
+}
+
 function isTarget(
   node: SnapshotTreeNode, candidate: LocatorCandidate,
 ): boolean {
   if (candidate.role
-    && node.role !== candidate.role.toLowerCase()) return false;
+    && normalizeRole(node.role) !== normalizeRole(candidate.role)) {
+    return false;
+  }
   if (candidate.name !== undefined) {
-    return candidate.exact === false
+    const nameOk = candidate.exact === false
       ? node.name.toLowerCase().includes(candidate.name.toLowerCase())
       : node.name === candidate.name;
+    if (!nameOk) return false;
   }
-  return true;
+  return matchesDiscriminator(node, candidate);
+}
+
+const ITEM_ROLES = new Set(["listitem", "row", "article", "listitem"]);
+
+function nearestItem(node: SnapshotTreeNode): SnapshotTreeNode | undefined {
+  for (let current: SnapshotTreeNode | undefined = node; current;
+    current = current.parent) {
+    if (ITEM_ROLES.has(current.role)) return current;
+  }
+  return undefined;
 }
 
 /** Shallow structural signature: role + descendant roles to depth 2. */
@@ -161,6 +200,18 @@ export function resolveSemanticScopeTree(
   const all = roots.flatMap((r) => subtree(r));
   const anchors = all.filter((n) => n.name === anchorText);
   if (anchors.length === 0) return { matches: 0, anchorMatches: 0 };
+  // Duplicate anchors that identify the same list item (image alt +
+  // visible title) are one item identity. Anchors in different items
+  // still fail closed.
+  if (anchors.length > 1) {
+    const items = new Set(anchors.map((anchor) => nearestItem(anchor)));
+    if (items.size !== 1 || [...items][0] === undefined) {
+      return {
+        matches: anchors.length,
+        anchorMatches: anchors.length,
+      };
+    }
+  }
 
   const resolved = new Map<string, "container" | "repeating-unit">();
   let ambiguous = 0;
@@ -177,7 +228,13 @@ export function resolveSemanticScopeTree(
       // not evidence the target belongs to the anchor's item.
       if (options.excludeRootContainer && roots.includes(p)) break;
       const nodes = subtree(p);
-      if (nodes.filter((n) => n.name === anchorText).length > 1) break;
+      const named = nodes.filter((n) => n.name === anchorText);
+      const namedItems = new Set(named.map((n) => nearestItem(n)));
+      // Same-item duplicate anchors (image alt + title) are one identity.
+      if (namedItems.size > 1
+        || (named.length > 1 && [...namedItems][0] === undefined)) {
+        break;
+      }
       const targets = nodes.filter((n) => n !== anchor && isTarget(n, candidate));
       if (targets.length === 1) { containerHit = targets[0]; break; }
       if (targets.length > 1) {
@@ -219,7 +276,13 @@ export function resolveSemanticScopeTree(
           if (units < 2) continue;
           const block = siblings.slice(start, start + period)
             .flatMap((n) => subtree(n));
-          if (block.filter((n) => n.name === anchorText).length !== 1) continue;
+          const named = block.filter((n) => n.name === anchorText);
+          const namedItems = new Set(named.map((n) => nearestItem(n)));
+          if (namedItems.size > 1
+            || (named.length > 1 && [...namedItems][0] === undefined)
+            || named.length === 0) {
+            continue;
+          }
           const targets = block.filter(
             (n) => n !== anchor && isTarget(n, candidate));
           if (targets.length === 1 && targets[0]?.ref) {
@@ -248,14 +311,24 @@ export function resolveSemanticScopeTree(
     }
   }
 
-  // Duplicate anchors always fail closed: even if one anchor resolves
-  // cleanly and another is ambiguous/unresolved, resolving the first
-  // would silently pick the first match.
-  if (ambiguous > 1 || anchors.length > 1) {
+  // Duplicate anchors in different items always fail closed: even if
+  // one anchor resolves cleanly and another is ambiguous/unresolved,
+  // resolving the first would silently pick the first match.
+  // Same-item duplicate anchors were accepted above.
+  if (ambiguous > 1) {
     return {
       matches: Math.max(ambiguous, resolved.size, anchors.length),
       anchorMatches: anchors.length,
     };
+  }
+  if (anchors.length > 1) {
+    const items = new Set(anchors.map((anchor) => nearestItem(anchor)));
+    if (items.size !== 1 || [...items][0] === undefined) {
+      return {
+        matches: Math.max(ambiguous, resolved.size, anchors.length),
+        anchorMatches: anchors.length,
+      };
+    }
   }
   if (resolved.size === 1) {
     const [ref, via] = [...resolved.entries()][0] as [string, "container" | "repeating-unit"];

@@ -279,6 +279,29 @@ function plannedMatch(action: ExploreAction, ctx: TrustedExplorationContext): bo
   });
 }
 
+/** Framework-trusted side-effect level after classification and
+ *  planned-write matching. Never uses the model's expectedSideEffect. */
+export function trustedEffectiveSideEffect(
+  action: ExploreAction,
+  ctx: TrustedExplorationContext,
+): ClassifiedSideEffect {
+  const human = ctx.humanClassification
+    && ctx.humanClassification.actionBinding
+      === humanClassificationBinding(action, ctx)
+    ? ctx.humanClassification.level
+    : undefined;
+  const classified = classifySideEffect(action, ctx);
+  let level = effectiveLevel(
+    classified.level, ctx.actualSideEffectLevel, human);
+  if (level === "UNKNOWN" && plannedMatch(action, ctx)) {
+    level = "L-WRITE";
+  }
+  if (level === "L-READ" && plannedMatch(action, ctx)) {
+    level = "L-WRITE";
+  }
+  return level;
+}
+
 
 /**
  * Claimed-vs-resolved target consistency (PR #9 audit): when the
@@ -561,33 +584,10 @@ export class DefaultExplorationPolicyEngine implements ExplorationPolicyEngine {
         reason: `claimed target inconsistent with framework-resolved target (${mismatch}); authorization matching uses the resolved node, re-observe/re-plan required`,
       };
     }
-    // A human classification only counts for the exact action it was
-    // issued for; mismatched/unbound judgments are treated as absent.
-    const human = ctx.humanClassification
-      && ctx.humanClassification.actionBinding
-        === humanClassificationBinding(action, ctx)
-      ? ctx.humanClassification.level
-      : undefined;
+    // Trusted level uses resolved-target classification and planned
+    // write matching, never the model's expectedSideEffect.
     const classified = classifySideEffect(action, ctx);
-    let level = effectiveLevel(
-      classified.level, ctx.actualSideEffectLevel, human);
-    // A target that exactly matches a human pre-declared planned
-    // write is a trusted L-WRITE signal (guided and unguided) —
-    // classification must not depend on the model's wording (e.g.
-    // 确认退款 is ambiguous without a 提交 in the purpose). This only
-    // raises UNKNOWN to L-WRITE (still gated by scenario
-    // authorization + planned match below); L-DENY above still wins.
-    if (level === "UNKNOWN" && plannedMatch(action, ctx)) {
-      level = "L-WRITE";
-    }
-    // A pre-declared planned write never rides the L-READ allow path:
-    // if this action matches the plannedWrites declaration it is a
-    // write for authorization purposes however it classified (e.g. a
-    // navigation role or a project read term also matches), so
-    // scenario write authorization is always checked.
-    if (level === "L-READ" && plannedMatch(action, ctx)) {
-      level = "L-WRITE";
-    }
+    const level = trustedEffectiveSideEffect(action, ctx);
 
     if (level === "L-DENY") {
       return {

@@ -112,6 +112,9 @@ importers:
 
   packages/explorer:
     dependencies:
+      '@rift/assertion':
+        specifier: workspace:*
+        version: link:../assertion
       '@rift/contracts':
         specifier: workspace:*
         version: link:../contracts

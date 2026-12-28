@@ -1,0 +1,35 @@
+id: catalog.open.web
+capabilityId: catalog.open
+platform: web
+adapter: web.agent-browser
+version: 1.0.0
+lifecycle: TESTED
+health: HEALTHY
+steps:
+  - step_key: catalog.open_list
+    scope:
+      app: public-catalog
+      page: list
+    semantic:
+      role: heading
+      accessible_name: Catalog
+      purpose: Open the catalog listing
+    locator_candidates:
+      - strategy: role_name
+        role: heading
+        name: Catalog
+        exact: true
+    action:
+      kind: open
+      path: /
+      extract:
+        catalog_heading:
+          strategy: role_name
+          role: heading
+          name: Catalog
+          exact: true
+    assertions:
+      - kind: business_state
+        contract: catalog.listed
+provenance:
+  source: bench-v02-fixture

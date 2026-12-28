@@ -1,0 +1,11 @@
+id: catalog.listed
+kind: business_state
+description: The catalog listing heading is visible
+expected:
+  entity: catalog
+  fields:
+    catalog_heading: Catalog
+evidence:
+  required: [catalog_heading]
+failure_policy:
+  on_missing_evidence: fail

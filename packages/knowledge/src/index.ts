@@ -1,8 +1,36 @@
 import type {
   AssertionContract, Candidate, Capability, Health, Lifecycle,
-  NegativeKnowledge, Platform, Recipe, ReuseCheckStatus, ReuseDecision,
-  Scenario,
+  NegativeKnowledge, NegativeKnowledgeReason, Platform, Recipe,
+  ReuseCheckStatus, ReuseDecision, Scenario,
 } from "@rift/contracts";
+
+/** RFC-0002 §6.3 reasons, including v0.2 PR 6 typed failures.
+ *  Older records that use the original six reasons still load. */
+export const NEGATIVE_KNOWLEDGE_REASONS: readonly NegativeKnowledgeReason[] = [
+  "AMBIGUOUS_LOCATOR", "NO_STABLE_ANCHOR", "BUDGET_EXHAUSTED",
+  "SAFETY_BLOCKED", "NO_STRONG_ASSERTION", "ENV_UNAVAILABLE",
+  "INVALID_PROPOSAL", "PROVIDER_ERROR", "PRECONDITION_FAILED",
+  "BUSINESS_REJECTED",
+];
+
+export function isNegativeKnowledgeReason(
+  value: unknown,
+): value is NegativeKnowledgeReason {
+  return typeof value === "string"
+    && (NEGATIVE_KNOWLEDGE_REASONS as readonly string[]).includes(value);
+}
+
+/** Load a negative-knowledge record. Unknown reasons fail closed;
+ *  historical reasons remain valid so older files still load. */
+export function loadNegativeKnowledge(
+  data: NegativeKnowledge,
+): NegativeKnowledge {
+  if (!isNegativeKnowledgeReason(data.reason)) {
+    throw new Error(
+      `negative knowledge reason "${String(data.reason)}" is not recognized`);
+  }
+  return data;
+}
 
 /**
  * Phase 2 RSI knowledge engine (RFC-0001 §8, §16 Phase 2).

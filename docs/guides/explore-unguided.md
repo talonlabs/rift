@@ -1,5 +1,25 @@
 # Unguided Exploration Pilot
 
+## Start from your own URL
+
+`rift init <dir> --url <http(s)-url> --goal "<business goal>"` creates a
+minimal web project for that origin. The generated scenario is a single
+read-only gap: reuse covers nothing yet, so unguided exploration starts
+from the declared URL. Evidence extraction comes from the human-declared
+`--evidence-field` and location flags (`--extract-role`/`--extract-name`,
+`--extract-testid`, or `--extract-css`); those locators stay on the
+trusted scenario path and are not sent as target hints.
+
+Exploration remains default-off until the generated policy draft is
+explicitly confirmed. The draft classifies common write labels and
+hard-denies destructive payment/delete labels, but it does not authorize
+writes. `rift explore` stays at L-READ unless a human later passes
+`--allow-writes`. Cross-origin navigation stays denied because the
+environment allowlist contains only the `--url` origin.
+
+See the [quickstart](quickstart.md) for the non-interactive flags and the
+printed next commands.
+
 Step 5 proved **guided intent + pipeline correctness**. This pilot
 tests the remaining unknown: can the model explore from page
 observations alone, deriving targets, scope and assertions itself?
@@ -16,6 +36,9 @@ observations alone, deriving targets, scope and assertions itself?
   `runExploration`). Policy matches L-WRITE actions by
   framework-resolved target accessible name, declared role and
   declared container (`plannedMatchMode: "resolved-target"`).
+  Recoverable pre-execution failures may replan at most twice;
+  L-DENY and origin violations still terminate on the first
+  occurrence. See `docs/design/bounded-recovery.md`.
   If the model omits `scope.container`, the session checks the
   declared planned containers and records the resolved container;
   a target outside the declared container (or with the wrong role)
@@ -137,6 +160,12 @@ to the intent or proposer prompt):
   `gap`, `step` and `action` when `status=action`; an invalid proposal
   gets up to two bounded shape-only correction retries per consecutive
   run (reset after a valid proposal; never target labels/stepKeys/scope).
+- Compact exploration context (v0.2 PR 7) keeps the goal, domain
+  rules, a short action history, and only the latest full
+  observation. Large pages are truncated around actionable nodes.
+  Declared extractable business assertions can complete a gap
+  without a final model call; extraction selectors stay hidden.
+  See `docs/design/compact-exploration-context.md`.
 - Static `responseRequirements` are sent once on the first turn (full
   history is resent; repeating them burned input tokens). Explorer
   observations and runner-web candidate matching strip icon-font

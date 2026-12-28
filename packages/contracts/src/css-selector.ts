@@ -32,3 +32,20 @@ export function testIdSelector(testId: string, container?: string): string {
   return container
     ? `[data-testid="${cssStringEscape(container)}"] ${sel}` : sel;
 }
+
+/**
+ * True when `value` is a single CSS selector the web runner can execute.
+ * Selector lists (comma-separated), Playwright-style engines (`text=` /
+ * `role=` / …), XPath, and runtime refs (`@e1`) are rejected: those
+ * forms cannot be uniqueness-counted as one CSS query, and a selector
+ * list's later branches would escape a container prefix.
+ */
+export function isCssSelector(value: string): boolean {
+  const v = value.trim();
+  if (!v || v.includes(",")) return false;
+  if (/^(text|role|label|placeholder|testid|id|ref)=/i.test(v)) return false;
+  if (v.startsWith("@") || v.startsWith("/") || v.startsWith("(")) return false;
+  // Tag / universal / id / class / attribute / combinator-led selectors.
+  return /^(\*|[a-zA-Z][\w-]*|[.#[]|>)/.test(v)
+    && !/^[a-zA-Z][\w-]*\s*=/.test(v);
+}

@@ -6,9 +6,11 @@ import { describe, expect, it } from "vitest";
 import {
   AgentBrowserExplorationSession,
   DefaultExplorationPolicyEngine,
+  generateExploreCandidates,
   runExploration,
   type ExploreAction,
   type ExploreContext,
+  type ExplorationDraftStep,
   type ExplorationSession,
   type LlmProvider,
   type PlannedAction,
@@ -636,6 +638,10 @@ describe("unguided session resolves declared container without model scope", () 
       writeAction("申请退款", "start the refund"));
     expect(result.status).toBe("EXECUTED");
     expect(result.matches).toBe(1);
+    expect(result.resolvedScope?.container).toBe("order-actions");
+    expect(result.resolvedLocator).toMatchObject({
+      strategy: "role_name", role: "button", name: "申请退款",
+    });
     expect(JSON.parse(readFileSync(statePath, "utf8")).refundConfirmVisible)
       .toBe(true);
     await session.close();
@@ -709,6 +715,10 @@ describe("unguided session resolves declared container without model scope", () 
     const result = await session.performAction(action);
     expect(result.status, result.reason).toBe("EXECUTED");
     expect(result.matches).toBe(1);
+    expect(result.resolvedScope?.container).toBe("order-actions");
+    expect(result.resolvedLocator).toMatchObject({
+      strategy: "role_name", role: "button", name: "申请退款", exact: true,
+    });
     expect(commands.some((c) => c[0] === "snapshot"
       && c.includes('[data-testid="order-actions"]'))).toBe(true);
     expect(commands.find((c) => c[0] === "click")).toEqual(["click", "@e19"]);
@@ -868,5 +878,424 @@ describe("scope_semantic proposer support", () => {
     expect(calls).toBe(3);
     expect(result.reason).toContain("scope_semantic candidate needs non-empty role and description anchor");
     expect(events.filter((e) => e.type === "proposal_invalid")).toHaveLength(3);
+  });
+});
+
+const POLICY_RULES = {
+  denyTerms: ["真实支付"],
+  writeTerms: ["申请退款", "确认退款"],
+  readTerms: ["查看订单详情"],
+};
+
+function fakeBrowserRunner(dir: string) {
+  const fake = resolve("tests/fixtures/fake-agent-browser.mjs");
+  return async (args: string[]) => {
+    try {
+      const stdout = execFileSync("node", [fake, ...args], {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          FAKE_AGENT_BROWSER_STATE_DIR: dir,
+          FAKE_AGENT_BROWSER_DECOY: "1",
+        },
+      });
+      return { code: 0, stdout, stderr: "" };
+    } catch (e) {
+      const err = e as { stdout?: string; stderr?: string; status?: number };
+      return {
+        code: err.status ?? 1,
+        stdout: err.stdout ?? "",
+        stderr: err.stderr ?? "",
+      };
+    }
+  };
+}
+
+function scriptedProvider(proposals: unknown[]): LlmProvider {
+  let calls = 0;
+  return {
+    providerId: "fake",
+    modelId: "fake-1",
+    async complete() {
+      const structured = proposals[Math.min(calls, proposals.length - 1)];
+      calls += 1;
+      return {
+        content: JSON.stringify(structured),
+        structured,
+        usage: { inputTokens: 20, outputTokens: 10 },
+        provider: "fake", model: "fake-1", finishReason: "stop",
+      };
+    },
+  };
+}
+
+function clickProposal(opts: {
+  stepKey: string;
+  name: string;
+  purpose: string;
+  gapCompleted?: boolean;
+  locatorCandidates: ExploreAction["target"]["locatorCandidates"];
+  expectedSideEffect?: "L-READ" | "L-WRITE";
+}) {
+  return {
+    status: "action",
+    gap: "order.request_refund",
+    gapCompleted: opts.gapCompleted ?? false,
+    step: {
+      stepKey: opts.stepKey,
+      assertionContracts: ["refund.requested"],
+    },
+    action: {
+      intent: opts.purpose,
+      action: { kind: "click" },
+      target: {
+        scope: { app: "demo-shop" },
+        semantic: {
+          role: "button", accessible_name: opts.name, purpose: opts.purpose,
+        },
+        locatorCandidates: opts.locatorCandidates,
+      },
+      expectedSideEffect: opts.expectedSideEffect ?? "L-WRITE",
+    },
+  };
+}
+
+describe("PR 1 resolved locator and container persistence", () => {
+  it("scripted decoy run persists hidden order-actions container on the refund step", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "rift-pr1-decoy-explore-"));
+    writeFileSync(join(dir, "rift-explore-exp-unguided.json"), JSON.stringify({
+      page: "orders", url: "http://127.0.0.1:4173/", values: {},
+      cart: 0, orders: 1, sessionUser: "demo-user", refs: {}, closed: false,
+      refundConfirmVisible: false,
+    }));
+    const prompts: string[] = [];
+    const proposals = [
+      clickProposal({
+        stepKey: "order.open_detail",
+        name: "查看订单详情",
+        purpose: "open the eligible order",
+        expectedSideEffect: "L-READ",
+        locatorCandidates: [{
+          strategy: "role_name", role: "button",
+          name: "查看订单详情", exact: true,
+        }],
+      }),
+      clickProposal({
+        stepKey: "order.request_refund",
+        name: "申请退款",
+        purpose: "request refund",
+        locatorCandidates: [
+          {
+            strategy: "scope_semantic", role: "button",
+            description: "退款状态：", name: "申请退款", exact: true,
+          },
+          {
+            strategy: "role_name", role: "button",
+            name: "申请退款", exact: true,
+          },
+        ],
+      }),
+      clickProposal({
+        stepKey: "order.confirm_refund",
+        name: "确认退款",
+        purpose: "confirm refund",
+        gapCompleted: true,
+        locatorCandidates: [{
+          strategy: "role_name", role: "button",
+          name: "确认退款", exact: true,
+        }],
+      }),
+    ];
+    const provider: LlmProvider = {
+      providerId: "fake", modelId: "fake-1",
+      async complete(request: ProviderRequest) {
+        prompts.push(request.messages.map((m) => m.content).join("\n"));
+        const structured = proposals.shift()
+          ?? { status: "done", gap: "order.request_refund" };
+        return {
+          content: JSON.stringify(structured), structured,
+          usage: { inputTokens: 20, outputTokens: 10 },
+          provider: "fake", model: "fake-1", finishReason: "stop",
+        };
+      },
+    };
+    const session = new AgentBrowserExplorationSession({
+      plannedActions: PLANNED,
+      plannedMatchMode: "resolved-target",
+      policyRules: POLICY_RULES,
+      resumeExistingSession: true,
+      runCommand: fakeBrowserRunner(dir),
+    });
+    const result = await runExploration({
+      provider, session, context: CONTEXT, intent: INTENT,
+      gaps: ["order.request_refund"],
+      availableAssertionContracts: ["refund.requested"],
+      plannedActions: PLANNED,
+      exposePlannedWritesToProposer: false,
+    });
+    expect(result.status, result.reason).toBe("completed");
+    const refund = result.draftSteps.find(
+      (s) => s.stepKey === "order.request_refund");
+    expect(refund?.scope.container).toBe("order-actions");
+    expect(refund?.resolvedLocator).toMatchObject({
+      strategy: "role_name", role: "button", name: "申请退款",
+    });
+    const confirm = result.draftSteps.find(
+      (s) => s.stepKey === "order.confirm_refund");
+    expect(confirm?.scope.container).toBe("refund-confirm");
+    // Hidden planned-write containers stay out of later unguided prompts.
+    expect(prompts.join("\n")).not.toContain("order-actions");
+    expect(prompts.join("\n")).not.toContain("refund-confirm");
+
+    const [generated] = generateExploreCandidates({
+      scenarioId: "checkout.refund",
+      explorationId: "exp-unguided",
+      exploredAt: "2026-12-28T00:00:00.000Z",
+      provider: "fake", model: "fake-1",
+      environment: "local", sideEffectLevel: "L-WRITE",
+      draftSteps: result.draftSteps,
+      gapRecords: result.gapRecords,
+      exploredGaps: ["order.request_refund"],
+      completedGaps: result.completedGaps,
+      explorationStatus: result.status,
+      reuseDecisions: [],
+      reusedCapabilities: [],
+      budget: CONTEXT.budget,
+      cost: result.cost,
+      existingAssertionKinds: {},
+      scenarioAssertions: ["refund.requested"],
+      assertionSpecs: {
+        "refund.requested": {
+          kind: "business_state",
+          expected: { entity: "refund", state: "退款处理中" },
+          evidenceRequired: ["refund_status"],
+        },
+      },
+    });
+    const candidateRefund = generated?.candidate.recipe.steps.find(
+      (s) => s.step_key === "order.request_refund");
+    expect(candidateRefund?.scope.container).toBe("order-actions");
+    expect(candidateRefund?.locator_candidates[0]).toMatchObject({
+      strategy: "role_name", role: "button", name: "申请退款",
+    });
+    expect(generated?.unresolvedGaps).toEqual([]);
+  });
+
+  it("puts the resolved locator first and drops known-ambiguous fallbacks", () => {
+    const step: ExplorationDraftStep = {
+      stepKey: "order.request_refund",
+      gap: "order.request_refund",
+      intent: "request refund",
+      scope: { app: "demo-shop", container: "order-actions" },
+      semantic: {
+        role: "button", accessible_name: "申请退款", purpose: "refund",
+      },
+      locatorCandidates: [
+        {
+          strategy: "scope_semantic", role: "button",
+          description: "退款状态：", name: "申请退款", exact: true,
+        },
+        {
+          strategy: "role_name", role: "button",
+          name: "申请退款", exact: true,
+        },
+      ],
+      resolvedLocator: {
+        strategy: "role_name", role: "button",
+        name: "申请退款", exact: true,
+      },
+      rejectedLocators: [{
+        strategy: "scope_semantic", role: "button",
+        description: "退款状态：", name: "申请退款", exact: true,
+      }],
+      action: { kind: "click" },
+      assertionContracts: ["refund.requested"],
+    };
+    const [generated] = generateExploreCandidates({
+      scenarioId: "checkout.refund",
+      explorationId: "exp-resolved-order",
+      exploredAt: "2026-12-28T00:00:00.000Z",
+      provider: "fake", model: "fake-1",
+      environment: "local", sideEffectLevel: "L-WRITE",
+      draftSteps: [step],
+      gapRecords: [],
+      exploredGaps: ["order.request_refund"],
+      completedGaps: ["order.request_refund"],
+      explorationStatus: "completed",
+      reuseDecisions: [],
+      reusedCapabilities: [],
+      budget: CONTEXT.budget,
+      cost: {
+        tokens: 10, inputTokens: 8, outputTokens: 2, estimatedTokens: 0,
+        steps: 1, wallClockMs: 10, providerCalls: 1, providerFailures: 0,
+        actionsExecuted: 1, actionsDenied: 0, actionsPaused: 0,
+      },
+      existingAssertionKinds: { "refund.requested": "business_state" },
+    });
+    expect(generated?.candidate.recipe.steps[0]?.locator_candidates)
+      .toEqual([{
+        strategy: "role_name", role: "button",
+        name: "申请退款", exact: true,
+      }]);
+    expect(generated?.candidate.recipe.steps[0]?.scope.container)
+      .toBe("order-actions");
+  });
+
+  it("preserves locator order for steps that supplied their own scope", () => {
+    const step: ExplorationDraftStep = {
+      stepKey: "order.request_refund",
+      gap: "order.request_refund",
+      intent: "request refund",
+      scope: {
+        app: "demo-shop", page: "order-detail", container: "order-actions",
+      },
+      semantic: {
+        role: "button", accessible_name: "申请退款", purpose: "refund",
+      },
+      locatorCandidates: [
+        { strategy: "test_id", value: "refund-btn" },
+        {
+          strategy: "role_name", role: "button",
+          name: "申请退款", exact: true,
+        },
+      ],
+      action: { kind: "click" },
+      assertionContracts: ["refund.requested"],
+    };
+    const [generated] = generateExploreCandidates({
+      scenarioId: "checkout.refund",
+      explorationId: "exp-own-scope",
+      exploredAt: "2026-12-28T00:00:00.000Z",
+      provider: "fake", model: "fake-1",
+      environment: "local", sideEffectLevel: "L-WRITE",
+      draftSteps: [step],
+      gapRecords: [],
+      exploredGaps: ["order.request_refund"],
+      completedGaps: ["order.request_refund"],
+      explorationStatus: "completed",
+      reuseDecisions: [],
+      reusedCapabilities: [],
+      budget: CONTEXT.budget,
+      cost: {
+        tokens: 10, inputTokens: 8, outputTokens: 2, estimatedTokens: 0,
+        steps: 1, wallClockMs: 10, providerCalls: 1, providerFailures: 0,
+        actionsExecuted: 1, actionsDenied: 0, actionsPaused: 0,
+      },
+      existingAssertionKinds: { "refund.requested": "business_state" },
+    });
+    expect(generated?.candidate.recipe.steps[0]?.locator_candidates
+      .map((l) => l.strategy)).toEqual(["role_name", "test_id"]);
+    expect(generated?.candidate.recipe.steps[0]?.scope.container)
+      .toBe("order-actions");
+  });
+
+  it("rejects a $29.99 scope_semantic anchor before execution with a corrective message", async () => {
+    const session = new SessionStub();
+    const events: Array<{ type: string; detail: Record<string, unknown> }> = [];
+    const nextUserContents: string[] = [];
+    let calls = 0;
+    const invalid = clickProposal({
+      stepKey: "product.view_details",
+      name: "View details for Sauce Labs Backpack",
+      purpose: "open product",
+      expectedSideEffect: "L-READ",
+      locatorCandidates: [{
+        strategy: "scope_semantic", role: "button",
+        description: "$29.99",
+        name: "View details for Sauce Labs Backpack", exact: true,
+      }],
+    });
+    const provider: LlmProvider = {
+      providerId: "fake", modelId: "fake-1",
+      async complete(request: ProviderRequest) {
+        calls += 1;
+        if (calls > 1) {
+          nextUserContents.push(
+            request.messages[request.messages.length - 1]?.content ?? "");
+        }
+        return {
+          content: JSON.stringify(invalid), structured: invalid,
+          usage: { inputTokens: 20, outputTokens: 10 },
+          provider: "fake", model: "fake-1", finishReason: "stop",
+        };
+      },
+    };
+    const result = await runExploration({
+      provider, session, context: CONTEXT, intent: INTENT,
+      gaps: ["order.request_refund"],
+      availableAssertionContracts: ["refund.requested"],
+      plannedActions: PLANNED,
+      exposePlannedWritesToProposer: false,
+      recordTraceEvent: (type, detail) => { events.push({ type, detail }); },
+    });
+    expect(session.performCalls).toBe(0);
+    expect(result.status).toBe("failed");
+    expect(result.reason).toMatch(/dynamic-value anchor "\$29\.99"/);
+    expect(events[0]?.detail.error).toMatch(/dynamic-value anchor "\$29\.99"/);
+    expect(nextUserContents[0]).toContain("proposalInvalid");
+    expect(nextUserContents[0]).toContain("$29.99");
+    expect(nextUserContents[0]).not.toContain("order-actions");
+  });
+
+  it("rejects an order id as a direct target name and allows it as a scope_semantic item description", async () => {
+    const session = new SessionStub();
+    const invalid = clickProposal({
+      stepKey: "order.open_detail",
+      name: "ORD-HISTORY-001",
+      purpose: "open order",
+      expectedSideEffect: "L-READ",
+      locatorCandidates: [{
+        strategy: "role_name", role: "button",
+        name: "ORD-HISTORY-001", exact: true,
+      }],
+    });
+    const rejected = await runExploration({
+      provider: scriptedProvider([invalid, invalid, invalid]),
+      session, context: CONTEXT, intent: INTENT,
+      gaps: ["order.request_refund"],
+      availableAssertionContracts: ["refund.requested"],
+    });
+    expect(session.performCalls).toBe(0);
+    expect(rejected.status).toBe("failed");
+    expect(rejected.reason).toMatch(/dynamic-value anchor "ORD-HISTORY-001"/);
+
+    const allowedSession = new SessionStub();
+    const allowed = {
+      status: "action",
+      gap: "order.request_refund",
+      gapCompleted: true,
+      step: {
+        stepKey: "order.open_detail",
+        assertionContracts: ["refund.requested"],
+      },
+      action: {
+        intent: "open the refundable order detail",
+        action: { kind: "click" },
+        target: {
+          scope: { app: "demo-shop" },
+          semantic: {
+            role: "button", accessible_name: "查看订单详情",
+            purpose: "open order",
+          },
+          locatorCandidates: [{
+            strategy: "scope_semantic", role: "button",
+            description: "ORD-HISTORY-001 待支付",
+          }],
+        },
+        expectedSideEffect: "L-READ",
+      },
+    };
+    const accepted = await runExploration({
+      provider: scriptedProvider([allowed]),
+      session: allowedSession, context: CONTEXT, intent: INTENT,
+      gaps: ["order.request_refund"],
+      availableAssertionContracts: ["refund.requested"],
+    });
+    expect(allowedSession.performCalls).toBe(1);
+    expect(accepted.status).toBe("completed");
+    expect(accepted.draftSteps[0]?.locatorCandidates[0]).toMatchObject({
+      strategy: "scope_semantic",
+      description: "ORD-HISTORY-001 待支付",
+    });
   });
 });

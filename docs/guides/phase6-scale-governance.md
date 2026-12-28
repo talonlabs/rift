@@ -66,16 +66,60 @@ cross-platform coverage gaps. Each run appends a summary to
 
 ## CI deep integration
 
-- Composite action: `.github/actions/rift/action.yml` — validate, compile
-  drift check, impact-select (PR base ref), run selected regression, emit
-  JUnit + Markdown + metrics + dashboard, upload artifacts, write the PR
-  summary to `GITHUB_STEP_SUMMARY`.
+- Composite action: [`.github/actions/rift/action.yml`](../../.github/actions/rift/action.yml)
+  — validate, compile drift check, impact-select (PR base ref), run selected
+  regression, emit JUnit + Markdown + metrics + dashboard, upload artifacts,
+  write the PR summary to `GITHUB_STEP_SUMMARY`.
+- The action builds RIFT from the pinned `talonlabs/rift` checkout. It does
+  not require publishing or installing `@talonlabs/rift` from npm, and it is
+  not a GitHub Marketplace listing.
 - Project template workflow (`templates/default/.github/workflows/ci.yml`)
-  shows the wiring including an optional `gh pr comment` step; it stays
-  disabled until RIFT is vendored/published for the project (honest stub,
-  not a fake green).
+  uses the same pinned action and inputs. The generated stub stays disabled
+  until the project has TESTED/STABLE recipes and committed generated plans
+  (honest stub, not a fake green). A fresh `rift init` example is
+  UNVERIFIED, so enabling the action immediately would fail.
 - `rift report --format junit|markdown [--out file]` renders recorded
   evidence for CI test reporting / PR summaries.
+
+Copy-paste consumer workflow. Pin a commit SHA (or a release tag) rather
+than floating `main`. Check out full history when `base-ref` is set.
+`contents: read` is enough for the action; add `pull-requests: write` only
+if a later step posts `rift-reports/summary.md`.
+
+```yaml
+name: rift
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  rift:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: RIFT validate + impact regression + reports
+        id: rift
+        uses: talonlabs/rift/.github/actions/rift@dccef91ce24dc58f44ef7c1fec5a5e9b3ef1e06e # v0.1.0
+        with:
+          project: .
+          env: ""
+          base-ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
+          run-regression: "true"
+          report-dir: rift-reports
+      - name: Selected scenarios
+        run: echo "selected=${{ steps.rift.outputs.selected-scenarios }}"
+      - name: Report path
+        run: echo "summary=${{ steps.rift.outputs.report-markdown }}"
+```
+
+Action inputs match [`.github/actions/rift/action.yml`](../../.github/actions/rift/action.yml):
+`project` (default `.`), `env`, `base-ref` (empty runs every scenario),
+`run-regression` (default `"true"`), and `report-dir` (default
+`rift-reports`). Outputs are `selected-scenarios` and `report-markdown`.
+The action already uploads `rift-reports` and writes the Markdown summary
+to the job step summary. An optional `gh pr comment` needs
+`GH_TOKEN` and `pull-requests: write`.
 
 ## Optional dashboard
 

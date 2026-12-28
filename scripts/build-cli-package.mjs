@@ -14,6 +14,7 @@ const cliDir = join(root, "apps", "cli");
 const outDir = join(cliDir, "dist", "package");
 const entry = join(cliDir, "dist", "main.js");
 const templateSrc = join(root, "templates", "default");
+const webTemplateSrc = join(root, "templates", "web");
 const demoSrc = join(root, "examples", "demo-shop");
 const licenseSrc = join(root, "LICENSE");
 const packageReadme = join(cliDir, "README.md");
@@ -43,6 +44,7 @@ await build({
 chmodSync(join(outDir, "dist", "rift.mjs"), 0o755);
 
 cpSync(templateSrc, join(outDir, "templates", "default"), { recursive: true });
+cpSync(webTemplateSrc, join(outDir, "templates", "web"), { recursive: true });
 
 const demoOut = join(outDir, "assets", "demo-shop");
 mkdirSync(demoOut, { recursive: true });
@@ -79,10 +81,10 @@ const publishPackage = {
     "Evidence-first AI E2E testing framework — exploration produces reviewable candidates, human confirmation and gates verify, regression runs with zero LLM calls.",
   license: "MIT",
   type: "module",
-  publishConfig: { access: "public" },
   bin: { rift: "dist/rift.mjs" },
   files: ["dist", "templates", "assets", "README.md", "LICENSE"],
   engines: { node: ">=20" },
+  publishConfig: { access: "public" },
   repository: {
     type: "git",
     url: "git+https://github.com/talonlabs/rift.git",

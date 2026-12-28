@@ -1,0 +1,12 @@
+id: service.health_check
+name: Check local service health
+tags:
+  - example
+  - api
+platform: api
+preconditions:
+  - service_reachable
+capabilities:
+  - service.health
+assertions:
+  - service.ready

@@ -6,6 +6,12 @@ import type {
   Recipe, Scenario,
 } from "@rift/contracts";
 import { isExplorationAllowed } from "@rift/contracts";
+import {
+  DEFAULT_OLLAMA_BASE_URL,
+  allowsKeylessOllama,
+  isSupportedAiProvider,
+  unsupportedProviderMessage,
+} from "@rift/explorer";
 import type { OpenApiSpec } from "@rift/runner-api";
 import type { DomainDoc } from "@rift/knowledge";
 
@@ -275,6 +281,34 @@ export function validateByokSecret(profile: Record<string, unknown>): string[] {
   return declared
     ? []
     : [`framework.ai.api_key_secret "${apiKeySecret}" does not reference credentials.<name>.secret`];
+}
+
+/** Cross-field provider checks that JSON Schema cannot express:
+ *  supported adapter, BYOK reference, and loopback-only keyless Ollama. */
+export function validateAiProviderAuth(profile: Record<string, unknown>): string[] {
+  const problems = validateByokSecret(profile);
+  const framework = profile.framework as Record<string, unknown> | undefined;
+  const ai = framework?.ai as Record<string, unknown> | undefined;
+  if (!ai) return problems;
+  if (ai.enabled !== true) return problems;
+
+  const provider = typeof ai.provider === "string" && ai.provider.length > 0
+    ? ai.provider : "openai-compatible";
+  if (!isSupportedAiProvider(provider)) {
+    problems.push(unsupportedProviderMessage(provider));
+  }
+  const baseUrl = typeof ai.base_url === "string" && ai.base_url.length > 0
+    ? ai.base_url
+    : (provider === "ollama" ? DEFAULT_OLLAMA_BASE_URL : undefined);
+  const apiKeySecret = ai.api_key_secret;
+  if (typeof apiKeySecret !== "string" || apiKeySecret.length === 0) {
+    if (!allowsKeylessOllama(provider, baseUrl)) {
+      problems.push(
+        "framework.ai.api_key_secret is required unless provider is ollama "
+        + "on a loopback endpoint (http://127.0.0.1, http://localhost, or http://[::1])");
+    }
+  }
+  return problems;
 }
 
 export function byId<T extends { id: string }>(items: Loaded<T>[]): Map<string, T> {

@@ -108,6 +108,8 @@ describe("Step 3 provider adapter (mock HTTP, no real key)", () => {
     }).catch((e: unknown) => e) as ProviderError;
     expect(err.kind).toBe("INVALID_RESPONSE");
     expect(err.usage).toEqual({ inputTokens: 5, outputTokens: 2 });
+    // PR 6 retries malformed JSON once; usage on the thrown error is
+    // the last call, still provider-reported and not double-counted.
   });
 
   it("no-content response retains provider usage and finish/reasoning detail", async () => {
@@ -132,7 +134,7 @@ describe("Step 3 provider adapter (mock HTTP, no real key)", () => {
       system: "s", messages: [{ role: "user", content: "go" }],
       maxTokens: 2_000, timeoutMs: 1_000,
     }).catch((e: unknown) => e) as ProviderError;
-    expect(calls).toBe(1);
+    expect(calls).toBe(2);
     expect(err.kind).toBe("INVALID_RESPONSE");
     expect(err.message).toContain("finish_reason=length");
     expect(err.message).toContain("reasoning_content only");

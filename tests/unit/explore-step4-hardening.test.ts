@@ -180,7 +180,9 @@ const CONTEXT = {
   scenarioAuthorization: "L-WRITE" as const,
   budget: { tokens: 100_000, steps: 60, wallClockMs: 900_000 },
 };
-function actionProposal(gap: string, stepKey: string, gapCompleted = false) {
+function actionProposal(
+  gap: string, stepKey: string, gapCompleted = false, name = "Go",
+) {
   return {
     status: "action", gap, gapCompleted,
     step: { stepKey, assertionContracts: [] },
@@ -188,9 +190,9 @@ function actionProposal(gap: string, stepKey: string, gapCompleted = false) {
       intent: stepKey, action: { kind: "click" },
       target: {
         scope: { app: "demo-shop", page: "p" },
-        semantic: { role: "button", accessible_name: "Go", purpose: "go" },
+        semantic: { role: "button", accessible_name: name, purpose: "go" },
         locatorCandidates: [
-          { strategy: "role_name", role: "button", name: "Go", exact: true },
+          { strategy: "role_name", role: "button", name, exact: true },
         ],
       },
       expectedSideEffect: "L-READ",
@@ -201,9 +203,9 @@ function actionProposal(gap: string, stepKey: string, gapCompleted = false) {
 describe("P1-2 gap completion is explicit, multi-step", () => {
   it("three actions needed: first two successes do not complete", async () => {
     const provider = new ScriptedProvider([
-      actionProposal("cap.a", "a.one"),
-      actionProposal("cap.a", "a.two"),
-      actionProposal("cap.a", "a.three"),
+      actionProposal("cap.a", "a.one", false, "Open"),
+      actionProposal("cap.a", "a.two", false, "Continue"),
+      actionProposal("cap.a", "a.three", false, "Finish"),
       { status: "done", gap: "cap.a" },
     ]);
     const result = await runExploration({

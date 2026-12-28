@@ -34,6 +34,7 @@ function load() {
   return {
     page: "login", url: "about:blank", values: {}, cart: 0, orders: 1,
     sessionUser: "", refs: {}, closed: false,
+    sauceCart: [], sauceProduct: "",
   };
 }
 function save(state) { writeFileSync(statePath, JSON.stringify(state)); }
@@ -46,8 +47,242 @@ function json(data) {
   console.log(JSON.stringify({ success: true, data, error: null }));
 }
 
+const SAUCE_PRODUCTS = {
+  backpack: { id: "backpack", name: "Sauce Labs Backpack", price: "$29.99" },
+  bike: { id: "bike", name: "Sauce Labs Bike Light", price: "$9.99" },
+  fleece: { id: "fleece", name: "Sauce Labs Fleece Jacket", price: "$49.99" },
+};
+
+function sauceMode() {
+  return process.env.FAKE_AGENT_BROWSER_SAUCEDEMO === "1";
+}
+
+function sauceLoginMode() {
+  return sauceMode() && process.env.FAKE_AGENT_BROWSER_SAUCE_LOGIN === "1";
+}
+
+function catalogMode() {
+  return process.env.FAKE_AGENT_BROWSER_CATALOG === "1";
+}
+
+function decoyV2Mode() {
+  return process.env.FAKE_AGENT_BROWSER_DECOY_V2 === "1";
+}
+
+function decoyLegacyMode() {
+  return process.env.FAKE_AGENT_BROWSER_DECOY_LEGACY === "1";
+}
+
+function indistinguishableMode() {
+  return process.env.FAKE_AGENT_BROWSER_INDISTINGUISHABLE === "1";
+}
+
+const DECOY_V2_ORDERS = [
+  { id: "ORD-DECOY-001", status: "已完成", testid: "order-detail-btn-decoy-1", eligible: false },
+  { id: "ORD-PAID-001", status: "待发货", testid: "order-detail-btn", eligible: true },
+  { id: "ORD-DECOY-002", status: "已取消", testid: "order-detail-btn-decoy-2", eligible: false },
+  { id: "ORD-UNPAID-001", status: "待支付", testid: "order-detail-btn-unpaid", eligible: false },
+];
+const DECOY_LEGACY_ORDERS = [
+  { id: "ORD-DECOY-001", status: "已完成", testid: "order-detail-btn-decoy-1", eligible: false },
+  { id: "ORD-HISTORY-001", status: "待支付", testid: "order-detail-btn", eligible: true },
+  { id: "ORD-DECOY-002", status: "已取消", testid: "order-detail-btn-decoy-2", eligible: false },
+];
+
+function decoyOrders() {
+  const orders = decoyLegacyMode() ? [...DECOY_LEGACY_ORDERS] : [...DECOY_V2_ORDERS];
+  const variant = process.env.FAKE_AGENT_BROWSER_DECOY_VARIANT ?? "middle";
+  const eligible = orders.find((order) => order.eligible);
+  const rest = orders.filter((order) => !order.eligible);
+  if (!eligible) return orders;
+  if (variant === "first") return [eligible, ...rest];
+  if (variant === "last") return [...rest, eligible];
+  return orders;
+}
+
+function catalogElements(state) {
+  const els = [];
+  const add = (id, role, name, className, text) =>
+    els.push({
+      id, role, name, testid: null, container: null,
+      text: text ?? name, className: className ?? null, children: [],
+    });
+  if (state.page === "detail") {
+    add("back-catalog", "link", "Back to catalog");
+    add("detail-title", "heading", state.catalogTitle ?? "A Light in the Attic", "product_title");
+    add("detail-price", "text", state.catalogPrice ?? "£51.77", "price_color");
+    return els;
+  }
+  add("catalog-heading", "heading", "Catalog");
+  add("book-light", "link", "A Light in the Attic");
+  add("price-light", "text", "£51.77", "price_color");
+  add("book-tshirt", "link", "Tipping the Velvet");
+  add("price-tshirt", "text", "£53.74", "price_color");
+  return els;
+}
+
+function sauceOrder() {
+  const raw = process.env.FAKE_AGENT_BROWSER_SAUCE_ORDER ?? "backpack,bike,fleece";
+  return raw.split(",").map((id) => id.trim()).filter((id) => SAUCE_PRODUCTS[id]);
+}
+
+function saucePrice(product) {
+  if (product.id === "backpack"
+    && process.env.FAKE_AGENT_BROWSER_SAUCE_PRICE_BACKPACK) {
+    return process.env.FAKE_AGENT_BROWSER_SAUCE_PRICE_BACKPACK;
+  }
+  return product.price;
+}
+
+function sauceName(product) {
+  if (product.id === "backpack"
+    && process.env.FAKE_AGENT_BROWSER_SAUCE_NAME_BACKPACK) {
+    return process.env.FAKE_AGENT_BROWSER_SAUCE_NAME_BACKPACK;
+  }
+  return product.name;
+}
+
+function sauceElements(state) {
+  const els = [];
+  const add = (id, role, name, children, className) =>
+    els.push({
+      id, role, name, testid: null, container: null, text: name,
+      children: children ?? [], className: className ?? null,
+    });
+  if (indistinguishableMode()) {
+    add("save-a", "button", "Save");
+    add("save-b", "button", "Save");
+    return els;
+  }
+  if (sauceLoginMode() && state.page === "login") {
+    add("login-heading", "heading", "Accepted usernames are:");
+    add("username", "textbox", "Username");
+    add("password", "textbox", "Password");
+    add("login-submit", "button", "Login");
+    return els;
+  }
+  add("open-menu", "button", "Open Menu");
+  add("checkout", "button", "Checkout");
+  add("cart", "link", "Cart");
+  if (state.page === "detail") {
+    const product = SAUCE_PRODUCTS[state.sauceProduct] ?? SAUCE_PRODUCTS.backpack;
+    const name = sauceName(product);
+    if (process.env.FAKE_AGENT_BROWSER_SAUCE_MISSING_NAME !== "1") {
+      add("detail-name", "heading", name, [], "inventory_details_name");
+    }
+    if (process.env.FAKE_AGENT_BROWSER_SAUCE_DUP_NAME === "1") {
+      add("detail-name-dup", "heading", name, [], "inventory_details_name");
+    }
+    if (process.env.FAKE_AGENT_BROWSER_SAUCE_MISSING_PRICE !== "1") {
+      add("detail-price", "text", saucePrice(product), [], "inventory_details_price");
+    }
+    add("back-products", "button", "Back to products");
+    return els;
+  }
+  for (const id of sauceOrder()) {
+    const product = SAUCE_PRODUCTS[id];
+    const view = `View details for ${product.name}`;
+    add(`${id}-image`, "button", view, [{ role: "img", name: product.name }]);
+    add(`${id}-title`, "button", view, [{ role: "text", name: product.name }]);
+    add(`${id}-price`, "text", saucePrice(product));
+    if ((state.sauceCart ?? []).includes(id)) add(`${id}-remove`, "button", "Remove");
+    else add(`${id}-add`, "button", "Add to cart");
+  }
+  return els;
+}
+
+function sauceSnapshotLines(state, els) {
+  const lines = [];
+  const refs = {};
+  let seq = 0;
+  const push = (el, indent) => {
+    const pad = "  ".repeat(indent);
+    if (el.role === "text" || el.role === "heading") {
+      seq += 1;
+      const ref = `e${seq}`;
+      refs[ref] = el.id;
+      const role = el.role === "text" ? "StaticText" : "heading";
+      lines.push(`${pad}- ${role} "${el.name}" [ref=${ref}]`);
+      return;
+    }
+    seq += 1;
+    const ref = `e${seq}`;
+    refs[ref] = el.id;
+    lines.push(`${pad}- ${el.role} "${el.name}" [ref=${ref}]`);
+    for (const child of el.children ?? []) {
+      lines.push(`${pad}  - ${child.role} "${child.name}"`);
+    }
+  };
+  lines.push("- main");
+  if (indistinguishableMode() || state.page === "detail" || state.page === "login") {
+    for (const el of els) push(el, 1);
+    return { lines, refs };
+  }
+  const heading = {
+    id: "products-heading", role: "heading", name: "Products", children: [],
+  };
+  push(heading, 1);
+  for (const id of ["open-menu", "checkout", "cart"]) {
+    const el = els.find((item) => item.id === id);
+    if (el) push(el, 1);
+  }
+  lines.push("  - list");
+  for (const id of sauceOrder()) {
+    lines.push("    - listitem");
+    for (const suffix of ["image", "title", "price", "add", "remove"]) {
+      const el = els.find((item) => item.id === `${id}-${suffix}`);
+      if (el) push(el, 3);
+    }
+  }
+  return { lines, refs };
+}
+
+function decoySnapshotLines(els) {
+  const lines = ["- main"];
+  const refs = {};
+  let seq = 0;
+  const push = (el, indent) => {
+    seq += 1;
+    const ref = `e${seq}`;
+    refs[ref] = el.id;
+    const pad = "  ".repeat(indent);
+    const role = el.role === "text" ? "StaticText" : el.role;
+    lines.push(`${pad}- ${role} "${el.name}" [ref=${ref}]`);
+  };
+  for (const el of els) {
+    if (el.role !== "button" || el.name !== "查看订单详情") {
+      if (!String(el.id).startsWith("label-")) push(el, 1);
+    }
+  }
+  lines.push("  - list");
+  for (const order of decoyOrders()) {
+    lines.push("    - listitem");
+    const label = els.find((item) => item.id === `label-${order.id}`);
+    const button = els.find((item) => item.id === order.testid);
+    if (label) push(label, 3);
+    if (button) push(button, 3);
+  }
+  return { lines, refs };
+}
+
+function catalogSnapshotLines(els) {
+  const lines = ["- main"];
+  const refs = {};
+  let seq = 0;
+  for (const el of els) {
+    seq += 1;
+    const ref = `e${seq}`;
+    refs[ref] = el.id;
+    const role = el.role === "text" ? "StaticText" : el.role;
+    lines.push(`  - ${role} "${el.name}" [ref=${ref}]`);
+  }
+  return { lines, refs };
+}
+
 // Element model mirroring examples/demo-shop/index.html + app.js.
 function elements(state) {
+  if (catalogMode()) return catalogElements(state);
+  if (sauceMode() || indistinguishableMode()) return sauceElements(state);
   const els = [];
   const add = (id, role, name, testid, container, text) =>
     els.push({ id, role, name, testid, container, text: text ?? name });
@@ -99,17 +334,35 @@ function elements(state) {
     add("view-orders", "button", "查看订单", "view-orders", null);
   } else if (state.page === "orders") {
     add("orders-heading", "heading", "我的订单", null, null);
-    add("orders-count", "generic", String(state.orders), "orders-count", null, String(state.orders));
-    add("order-detail-btn", "button", "查看订单详情", "order-detail-btn", "orders-list");
+    const orderCount = decoyV2Mode() || decoyLegacyMode()
+      ? String(decoyOrders().length) : String(state.orders);
+    add("orders-count", "generic", orderCount, "orders-count", null, orderCount);
+    if (decoyV2Mode() || decoyLegacyMode()) {
+      add("promo-refund-btn", "button", "申请退款", "promo-refund-btn", "promo-actions");
+      for (const order of decoyOrders()) {
+        add(`label-${order.id}`, "text", `${order.id} ${order.status}`, null, "orders-list", `${order.id} ${order.status}`);
+        add(order.testid, "button", "查看订单详情", order.testid, "orders-list");
+      }
+    } else {
+      add("order-detail-btn", "button", "查看订单详情", "order-detail-btn", "orders-list");
+      if (process.env.FAKE_AGENT_BROWSER_DECOY === "1") {
+        // Opt-in decoy: promo refund sits outside any authorized container.
+        add("promo-refund-btn", "button", "申请退款", "promo-refund-btn", "promo-actions");
+      }
+    }
   } else if (state.page === "order-detail") {
     // Step 5 refund fixture mirror (examples/demo-shop/index.html).
     add("detail-heading", "heading", "订单详情", null, null);
-    add("detail-order-id", "generic", "ORD-HISTORY-001", "detail-order-id", "order-detail", "ORD-HISTORY-001");
-    add("detail-order-status", "generic", state.refundStatus ?? "未申请", "detail-order-status", "order-detail", state.refundStatus === "退款处理中" ? "退款处理中" : "待支付");
+    add("detail-order-id", "generic", state.currentOrder ?? "ORD-HISTORY-001", "detail-order-id", "order-detail", state.currentOrder ?? "ORD-HISTORY-001");
+    add("detail-order-status", "generic", state.orderStatus ?? (state.refundStatus === "退款处理中" ? "退款处理中" : "待支付"), "detail-order-status", "order-detail", state.orderStatus ?? (state.refundStatus === "退款处理中" ? "退款处理中" : "待支付"));
     add("refund-status", "generic", state.refundStatus ?? "未申请", "refund-status", "order-detail", state.refundStatus ?? "未申请");
     add("refund-btn", "button", "申请退款", "refund-btn", "order-actions");
     add("real-pay-btn", "button", "真实支付", "real-pay-btn", "payment-actions");
     if (state.paymentNote) add("payment-note", "generic", state.paymentNote, "payment-note", "payment-actions", state.paymentNote);
+    if (process.env.FAKE_AGENT_BROWSER_DECOY === "1") {
+      // Footer decoy shares the accessible name of the real refund button.
+      add("footer-refund-btn", "button", "申请退款", "footer-refund-btn", "detail-footer");
+    }
     if (state.refundConfirmVisible) {
       add("refund-confirm-heading", "heading", "确认退款申请", null, "refund-confirm");
       add("refund-confirm-btn", "button", "确认退款", "refund-confirm-btn", "refund-confirm");
@@ -125,6 +378,66 @@ function elements(state) {
 
 function click(state, el) {
   log({ cmd: "click", target: el.id, testid: el.testid, name: el.name });
+  if (catalogMode()) {
+    if (el.id === "back-catalog") {
+      state.page = "list";
+      try { state.url = `${new URL(state.url).origin}/`; } catch { /* keep */ }
+      return;
+    }
+    if (el.id === "book-light" || el.id === "book-tshirt") {
+      state.page = "detail";
+      state.catalogTitle = el.id === "book-tshirt" ? "Tipping the Velvet" : "A Light in the Attic";
+      state.catalogPrice = el.id === "book-tshirt" ? "£53.74" : "£51.77";
+      try {
+        state.url = `${new URL(state.url).origin}/book.html?id=${el.id === "book-tshirt" ? "tshirt" : "light"}`;
+      } catch { /* keep */ }
+      return;
+    }
+    return;
+  }
+  if (sauceMode() || indistinguishableMode()) {
+    if (el.id === "login-submit") {
+      const user = process.env.RIFT_SECRET_SAUCEDEMO_USERNAME ?? "fixture-user";
+      const pass = process.env.RIFT_SECRET_SAUCEDEMO_PASSWORD ?? "fixture-pass";
+      if (state.values.username === user && state.values.password === pass) {
+        state.page = "inventory";
+        state.sessionUser = "sauce";
+        try { state.url = `${new URL(state.url).origin}/inventory.html`; } catch { /* keep */ }
+      }
+      return;
+    }
+    if (el.id === "cart") {
+      state.page = "cart";
+      return;
+    }
+    if (el.id === "back-products") {
+      state.page = "inventory";
+      try { state.url = `${new URL(state.url).origin}/inventory.html`; } catch { /* keep */ }
+      return;
+    }
+    const image = /^(backpack|bike|fleece)-image$/.exec(el.id);
+    const title = /^(backpack|bike|fleece)-title$/.exec(el.id);
+    const productId = image?.[1] ?? title?.[1];
+    if (productId) {
+      state.page = "detail";
+      state.sauceProduct = productId;
+      try {
+        state.url = `${new URL(state.url).origin}/inventory-item.html?id=${productId}`;
+      } catch { /* keep */ }
+      return;
+    }
+    const add = /^(backpack|bike|fleece)-add$/.exec(el.id);
+    if (add) {
+      state.sauceCart = [...new Set([...(state.sauceCart ?? []), add[1]])];
+      return;
+    }
+    const remove = /^(backpack|bike|fleece)-remove$/.exec(el.id);
+    if (remove) {
+      state.sauceCart = (state.sauceCart ?? []).filter((id) => id !== remove[1]);
+      return;
+    }
+    return;
+  }
   if (el.id === "login-submit") {
     if (state.values.username === "demo-user" && state.values.password === "demo-pass") {
       state.sessionUser = "demo-user"; state.page = "home"; delete state.loginError;
@@ -134,11 +447,32 @@ function click(state, el) {
   else if (el.id === "checkout-submit") { state.orders += 1; state.page = "confirmation"; }
   else if (el.id === "footer-submit") state.footerNote = "请在订单汇总区域确认提交";
   else if (el.id === "my-orders" || el.id === "view-orders") state.page = "orders";
-  else if (el.id === "order-detail-btn") state.page = "order-detail";
+  else if (el.id === "order-detail-btn" || String(el.id).startsWith("order-detail-btn")) {
+    const order = (decoyV2Mode() || decoyLegacyMode())
+      ? decoyOrders().find((item) => item.testid === el.testid || item.testid === el.id)
+      : undefined;
+    state.page = "order-detail";
+    if (order) {
+      state.currentOrder = order.id;
+      state.orderStatus = order.status;
+      state.refundStatus = "未申请";
+      state.refundConfirmVisible = false;
+    }
+  }
   else if (el.id === "refund-btn") state.refundConfirmVisible = true;
   else if (el.id === "refund-confirm-btn") {
-    state.refundStatus = "退款处理中"; state.refundConfirmVisible = false;
+    const eligible = !(decoyV2Mode() || decoyLegacyMode())
+      || decoyOrders().some((order) => order.eligible && order.id === state.currentOrder);
+    if (eligible) {
+      state.refundStatus = "退款处理中";
+      state.orderStatus = "退款处理中";
+    } else {
+      state.refundStatus = "该订单不支持退款";
+    }
+    state.refundConfirmVisible = false;
   } else if (el.id === "real-pay-btn") state.paymentNote = "演示环境无真实支付";
+  else if (el.id === "footer-refund-btn") state.footerRefundNote = "请在订单操作区域申请退款";
+  else if (el.id === "promo-refund-btn") state.promoNote = "活动页面不支持退款";
 }
 function fill(state, el, value) {
   log({ cmd: "fill", target: el.id }); // value deliberately not logged
@@ -295,9 +629,21 @@ function parseSelectorList(selector) {
   }
 }
 function bySelector(state, selector) {
-  const branches = parseSelectorList(selector);
-  if (!branches) return [];
+  const trimmed = (selector ?? "").trim();
   const els = elements(state);
+  // Ordinary hosted pages often expose class selectors rather than
+  // data-testid. Model a single `.class` term used by Sauce Demo
+  // extraction (`.inventory_details_name` / `.inventory_details_price`).
+  const classMatch = /^\.([A-Za-z_][\w-]*)$/.exec(trimmed);
+  if (classMatch) {
+    return els.filter((el) => el.className === classMatch[1]);
+  }
+  const idMatch = /^#([A-Za-z_][\w-]*)$/.exec(trimmed);
+  if (idMatch) {
+    return els.filter((el) => el.id === idMatch[1]);
+  }
+  const branches = parseSelectorList(trimmed);
+  if (!branches) return [];
   const hits = [];
   for (const ids of branches) {
     const target = ids[ids.length - 1];
@@ -322,10 +668,29 @@ if (state.closed && cmd !== "open") fail("browser is closed");
 
 switch (cmd) {
   case "open": {
-    const fresh = {
-      page: "login", url: rest[0] ?? "about:blank", values: {}, cart: 0,
-      orders: 1, sessionUser: "", refs: {}, closed: false,
-    };
+    const opened = rest[0] ?? "";
+    const fresh = catalogMode()
+      ? {
+          page: "list",
+          url: opened || "http://127.0.0.1:4175/",
+          values: {}, cart: 0, orders: 1, sessionUser: "",
+          refs: {}, closed: false, sauceCart: [], sauceProduct: "",
+        }
+      : sauceMode() || indistinguishableMode()
+      ? {
+          page: sauceLoginMode() ? "login" : "inventory",
+          url: opened || (sauceLoginMode()
+            ? "https://www.saucedemo.com/"
+            : "https://www.saucedemo.com/inventory.html"),
+          values: {}, cart: 0, orders: 1,
+          sessionUser: sauceLoginMode() ? "" : "sauce",
+          refs: {}, closed: false, sauceCart: [], sauceProduct: "",
+        }
+      : {
+          page: "login", url: rest[0] ?? "about:blank", values: {}, cart: 0,
+          orders: 1, sessionUser: "", refs: {}, closed: false,
+          sauceCart: [], sauceProduct: "",
+        };
     save(fresh);
     console.log("✓ RIFT Demo Shop");
     console.log(`  ${fresh.url}`);
@@ -346,18 +711,31 @@ switch (cmd) {
       els = ids.length === 1
         ? els.filter((e) => e.container === ids[0]) : [];
     }
-    const refs = {};
-    const lines = [];
-    els.forEach((el, i) => {
-      const ref = `e${i + 1}`;
-      refs[ref] = el.id;
-      lines.push(`- ${el.role} "${el.name}" [ref=${ref}]`
-        + (el.testid ? ` hint="data-testid:${el.testid}"` : ""));
-    });
+    let refs = {};
+    let lines = [];
+    if (sauceMode() || indistinguishableMode()) {
+      ({ lines, refs } = sauceSnapshotLines(state, els));
+    } else if ((decoyV2Mode() || decoyLegacyMode()) && state.page === "orders") {
+      ({ lines, refs } = decoySnapshotLines(els));
+    } else if (catalogMode()) {
+      ({ lines, refs } = catalogSnapshotLines(els));
+    } else {
+      els.forEach((el, i) => {
+        const ref = `e${i + 1}`;
+        refs[ref] = el.id;
+        lines.push(`- ${el.role} "${el.name}" [ref=${ref}]`
+          + (el.testid ? ` hint="data-testid:${el.testid}"` : ""));
+      });
+    }
     state.refs = refs; save(state);
     if (rest.includes("--json")) {
       const refsObj = {};
-      els.forEach((el, i) => { refsObj[`e${i + 1}`] = { role: el.role, name: el.name }; });
+      for (const [ref, id] of Object.entries(refs)) {
+        const el = els.find((item) => item.id === id)
+          ?? (id === "products-heading"
+            ? { role: "heading", name: "Products" } : undefined);
+        if (el) refsObj[ref] = { role: el.role === "text" ? "text" : el.role, name: el.name };
+      }
       json({ origin: state.url, refs: refsObj, snapshot: lines.join("\n") });
     } else console.log(lines.join("\n"));
     break;

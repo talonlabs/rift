@@ -1,34 +1,19 @@
 # 5-minute quickstart
 
-RIFT's fastest path from a fresh machine to a passing, auditable regression
+RIFT's fastest path from a fresh checkout to a passing, auditable regression
 takes under five minutes. The built-in demo is **offline and fake-tested**:
 no real API key, Chrome or network — it uses a scripted fake provider and a
 bundled fake agent-browser fixture.
 
-Requirements: Node.js >= 20 for the CLI via `npm`/`npx`; a source checkout
-additionally needs pnpm 10 (`packageManager`
-in `package.json`).
+Prerequisites: Node.js >= 20 and pnpm 10 (`packageManager` in `package.json`).
 
-Commands in steps 2–5 use the installed `rift` command. Replace `rift` with
-`npx --yes @talonlabs/rift@0.1.0` if you do not install globally, or with
-`node apps/cli/dist/main.js` from a source-checkout repository root.
+Source-checkout commands below run from the repository root via
+`node apps/cli/dist/main.js ...`. If you installed the packaged CLI, use
+`rift ...` directly instead.
 
 ## 1. Run the built-in demo
 
-With the published package (no clone or install needed):
-
-```bash
-npx --yes @talonlabs/rift@0.1.0 demo /tmp/rift-demo
-```
-
-Or install once and use `rift`:
-
-```bash
-npm install --global @talonlabs/rift
-rift demo /tmp/rift-demo
-```
-
-From a source checkout (contributors; requires pnpm 10):
+From a fresh clone:
 
 ```bash
 git clone https://github.com/talonlabs/rift.git
@@ -38,8 +23,7 @@ pnpm build
 pnpm demo /tmp/rift-demo
 ```
 
-Expected result (typically well under 30 s; timing depends on the machine):
-six labeled sections covering
+Expected result (~20–25 s): six labeled sections covering
 `validate` → fake-provider `explore` candidate (review pending) → demo-only
 confirm gate → verify gates G1/G2/G4/G6 (`UNVERIFIED → TESTED`) → promote +
 compile → 3× zero-LLM regression with `refund.requested` PASSED
@@ -76,7 +60,7 @@ fixture simulates the demo-shop state machine offline.
 ## 2. Check your environment
 
 ```bash
-rift doctor --project /tmp/rift-demo
+node apps/cli/dist/main.js doctor --project /tmp/rift-demo
 ```
 
 `rift doctor` prints `✓` / `!` / `✗` checks for Node.js, bundled assets,
@@ -87,26 +71,52 @@ broken enabled provider or invalid profile does. Add `--json` for CI.
 ## 3. Create your own project
 
 ```bash
-rift init /tmp/my-tests --name my-project
-rift validate /tmp/my-tests
+node apps/cli/dist/main.js init /tmp/my-tests --name my-project
+node apps/cli/dist/main.js validate /tmp/my-tests
 ```
 
 `rift init` copies the project template. Edit `rift.yaml`, then describe
 capabilities, scenarios, recipes and assertion contracts; see the
 [Phase 1 guide](phase1-web-loop.md) and [Phase 2 guide](phase2-knowledge-reuse.md).
 
+To start from your own web app instead of the login example:
+
+```bash
+node apps/cli/dist/main.js init /tmp/my-app \
+  --url http://127.0.0.1:3000 \
+  --goal "Confirm the home page is shown" \
+  --expect "The home heading is visible" \
+  --evidence-field home_heading \
+  --evidence-value "Home" \
+  --extract-role heading \
+  --extract-name "Home" \
+  --non-interactive
+node apps/cli/dist/main.js validate /tmp/my-app
+```
+
+`rift init --url` accepts `http` and `https` URLs, including local
+development hosts. It writes the URL origin as the only exploration
+allowlist entry, one gap capability, and one scenario for the goal.
+Declare the expected business result and evidence location with flags
+(required for scripts/CI) or the short interactive prompts. The command
+prints a read-only policy draft and leaves exploration disabled until
+you pass `--confirm-exploration` or answer yes to the confirmation
+prompt. Writes and cross-origin access stay disabled. After init, follow
+the printed commands: configure, doctor, explore dry-run, explore
+execute, confirm, verify, promote, regression.
+
 ## 4. Optional: use a BYOK provider for exploration
 
 Exploration is opt-in and needs a provider configured by you:
 
 ```bash
-rift configure --project /tmp/my-tests --enable \
+node apps/cli/dist/main.js configure --project /tmp/my-tests --enable \
   --provider openai-compatible \
   --model <model-id> \
   --base-url <https-url> \
   --api-key-secret provider-key
 export RIFT_SECRET_PROVIDER_KEY=<your-key>
-rift configure --project /tmp/my-tests --check
+node apps/cli/dist/main.js configure --project /tmp/my-tests --check
 ```
 
 The key value stays in the environment variable named by the secret
@@ -118,63 +128,42 @@ vocabulary. See [configure](configure.md), [explore](explore-step5.md) and
 
 ## 5. Optional: real browser or mobile paths
 
-The demo's Web UI path needs a **real** `agent-browser` + Chrome/Chromium:
+The demo's Web UI path needs a real `agent-browser` + Chrome:
 
-1. Install `agent-browser` and Chrome first (version and install commands are
-   in the [real-browser E2E guide](e2e-real.md), e.g. `agent-browser install`).
-   Do not set `RIFT_AGENT_BROWSER_BIN` for a real run; the default resolves
-   `agent-browser` from `PATH`.
-2. `rift demo` (or `pnpm demo` from a source checkout) is offline and stops
-   its demo server when it finishes. The demo copy pins its local URL in
-   `/tmp/rift-demo/rift.yaml` (`environments.local.baseUrl`), so restart
-   `serve.mjs` on that exact port.
-3. Start the server and run the regression against `/tmp/rift-demo`:
+From the repository root, start the demo server on the port printed by
+`rift demo`, then run the regression against `/tmp/rift-demo`:
 
 ```bash
-PORT=$(node -e 'const s=require("fs").readFileSync("/tmp/rift-demo/rift.yaml","utf8"); console.log(s.match(/baseUrl:\s*http:\/\/127\.0\.0\.1:(\d+)/)[1])')
-node /tmp/rift-demo/demo-app/serve.mjs "$PORT" &
+node /tmp/rift-demo/demo-app/serve.mjs <the-port-from-the-demo-output> &
 export RIFT_SECRET_DEMO_USERNAME=demo-user
 export RIFT_SECRET_DEMO_PASSWORD=demo-pass
-rift regression checkout.happy_path --env local --project /tmp/rift-demo
+node apps/cli/dist/main.js regression checkout.happy_path --env local \
+  --project /tmp/rift-demo
 ```
-
-For an offline **fake-tested** rerun against the same demo copy, use the
-bundled fake browser wrapper instead:
-`RIFT_AGENT_BROWSER_BIN=/tmp/rift-demo/demo-app/agent-browser` and
-`FAKE_AGENT_BROWSER_STATE_DIR=/tmp/rift-demo/.rift/demo-browser-state`.
-That override runs the fake fixture, not a real browser, so label it
-fake-tested. The demo copy's `generated/` only contains the refund plan;
-`regression` resolves/compiles the selected scenario for the run.
 
 See the [real-browser E2E guide](e2e-real.md), [Phase 5 guide](phase5-mobile-performance.md)
 and [Phase 4 guide](phase4-api-data.md) for the other platforms. The
 [verification status page](../status.md) records what has actually been proven on
 real environments.
 
-## npm package and local tarballs
+## Packaged CLI (no monorepo)
 
-The package [`@talonlabs/rift@0.1.0`](https://www.npmjs.com/package/@talonlabs/rift)
-is available on npm (bin `rift` unchanged).
-`npx --yes @talonlabs/rift@0.1.0 demo /tmp/rift-demo` is the one-command entry
-and `npm install --global @talonlabs/rift` provides `rift` on `PATH`. You can
-also use a source checkout or the local tarball below. The previously
-published `@riftqa/cli@0.1.0` (2026-12-24) remains on
-[npm](https://www.npmjs.com/package/@riftqa/cli) under its old name.
-
-The package bundles the CLI (zero runtime dependencies), `templates/default`,
-the demo-shop assets, the Step 5 refund overlay and the fake agent-browser
-fixture. To build and audit the same tarball locally from a source checkout:
+`pnpm pack:cli` builds a self-contained tarball:
 
 ```bash
 pnpm pack:cli
 ls apps/cli/dist/talonlabs-rift-*.tgz
-npm install --global apps/cli/dist/talonlabs-rift-0.1.0.tgz
+npm install --global apps/cli/dist/talonlabs-rift-0.2.0.tgz
 cd /tmp && rift demo
 ```
 
-The CI workflow runs the local tarball install + `rift doctor` + `rift demo` +
-evidence checks in a fresh directory so template/asset packaging cannot
-silently break.
+The tarball bundles the CLI (zero runtime dependencies), `templates/default`,
+`templates/web`, the demo-shop assets, the Step 5 refund overlay and the
+fake agent-browser fixture. This checkout packs `0.2.0`, which is not
+published. The registry version previously recorded is `@talonlabs/rift@0.1.0`.
+`npx @talonlabs/rift demo` installs the registry release, not this cut. The CI workflow runs
+the same tarball install + `rift doctor` + `rift demo` + evidence checks in a
+fresh directory so template/asset packaging cannot silently break.
 
 ## Troubleshooting
 
@@ -187,10 +176,8 @@ silently break.
 - **Port already in use**: pass `--port <n>` or let `rift demo` allocate a
   free localhost port; a startup failure exits non-zero with the server error.
 - **Provider checks fail**: run
-  `rift configure --check --project /tmp/my-tests` (or
-  `npx --yes @talonlabs/rift@0.1.0 configure --check ...` / source-checkout
-  `node apps/cli/dist/main.js configure --check ...`) to see the exact missing
+  `node apps/cli/dist/main.js configure --check --project /tmp/my-tests`
+  (or `rift configure --check` with the packaged CLI) to see the exact missing
   field or environment variable; never put the key in `rift.yaml`.
 - **`pnpm` not found**: install pnpm 10 (`corepack enable` or the official
-  installer); pnpm is only needed for source-checkout/contributor commands —
-  the published CLI via `npx`/`npm install -g` does not need it.
+  installer).

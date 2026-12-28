@@ -7,18 +7,23 @@
  * candidate files. `--confirm` is the sole confirm transition;
  * `export` produces the self-contained Evidence Bundle.
  */
+import { isStrongAssertion } from "@rift/assertion";
 import type {
-  AssertionContract, Candidate, ConfirmationRecord, NegativeKnowledge,
+  AssertionContract, BusinessPostcondition, BusinessRule, Candidate,
+  ConfirmationRecord, LocatorCandidate, NegativeKnowledge,
 } from "@rift/contracts";
-import { canonicalize, sha256Hex } from "@rift/contracts";
+import {
+  canonicalize, sha256Hex, visibleBusinessPostconditions, visibleBusinessRules,
+} from "@rift/contracts";
 import {
   AgentBrowserExplorationSession, TraceRecorder,
   assertValidAssertionContractId, checkExploreVerifyPrecheck,
   confirmExploreCandidate, createProviderFromConfig,
   exportEvidenceBundle, generateExploreCandidates,
   pendingAssertionContractFile, runExploration,
-  type PlannedAction,
+  type ExtractableBusinessAssertion, type PlannedAction,
 } from "@rift/explorer";
+import { validate } from "@rift/schema";
 import {
   existsSync, lstatSync, mkdirSync, readFileSync, realpathSync,
   writeFileSync,
@@ -32,6 +37,7 @@ import {
 } from "yaml";
 import { registryFromProject } from "../lib/knowledge.js";
 import { parseOptions } from "../lib/options.js";
+import { extractionPreflightProblems } from "../lib/extraction-preflight.js";
 import { compileProjectScenario } from "../lib/plan.js";
 import {
   executePlan, printRun, runWithScenarioFixtures, type RunOutcome,
@@ -41,6 +47,57 @@ import {
   byId, explorationDomainContext, explorationPolicyRules, loadProject,
   resolveEnvironment, secretRefs, type Project,
 } from "../project.js";
+
+/** Strip API keys, Authorization headers, and credential-shaped
+ *  values from CLI diagnostics (PR 6). */
+export function redactExploreCliText(text: string): string {
+  return text
+    .replace(/Bearer\s+\S+/gi, "Bearer <redacted>")
+    .replace(/Authorization:\s*\S+/gi, "Authorization: <redacted>")
+    .replace(/sk-[A-Za-z0-9_-]{8,}/g, "<redacted>")
+    .replace(/(api[_-]?key|secret|token)\s*[:=]\s*\S+/gi, "$1=<redacted>");
+}
+
+export interface ExploreFailureDiagnostics {
+  code: string;
+  step: number;
+  stepKey?: string;
+  executedActions: boolean;
+  tracePath?: string;
+  nextCommand: string;
+  detail?: string;
+}
+
+/** Actionable exploration-failure diagnostics. Never includes secrets. */
+export function formatExploreFailureDiagnostics(
+  info: ExploreFailureDiagnostics,
+): string {
+  const step = info.stepKey
+    ? `${info.step} (${info.stepKey})`
+    : String(info.step);
+  const lines = [
+    "✗ exploration failed",
+    `  code: ${info.code}`,
+    `  step: ${step}`,
+    `  executedActions: ${info.executedActions}`,
+  ];
+  if (info.tracePath) lines.push(`  trace: ${info.tracePath}`);
+  lines.push(`  next: ${info.nextCommand}`);
+  if (info.detail) lines.push(`  detail: ${redactExploreCliText(info.detail)}`);
+  return lines.map((line) => redactExploreCliText(line)).join("\n");
+}
+
+function nextExploreCommand(
+  code: string, scenarioId: string, projectRoot: string,
+): string {
+  if (code === "PROVIDER_ERROR") {
+    return `rift configure --check --project ${projectRoot}`;
+  }
+  if (code === "BUDGET_EXHAUSTED") {
+    return `rift explore ${scenarioId} --execute --budget-tokens 200000 --project ${projectRoot}`;
+  }
+  return `rift explore ${scenarioId} --execute --project ${projectRoot}`;
+}
 
 function draftSnapshotPath(project: Project, candidateId: string): string {
   return join(project.root, ".rift", "candidate-drafts", `${candidateId}.json`);
@@ -147,6 +204,140 @@ function plannedWritesFrom(
   return out;
 }
 
+function businessRulesFrom(
+  project: Project, scenarioId: string,
+): BusinessRule[] {
+  const scenario = project.scenarios
+    .find((s) => s.data.id === scenarioId)?.data as
+    Record<string, unknown> | undefined;
+  const raw = (scenario?.businessRules ?? scenario?.business_rules ?? []) as unknown[];
+  const out: BusinessRule[] = [];
+  for (const item of raw) {
+    if (item === null || typeof item !== "object") continue;
+    const r = item as Record<string, unknown>;
+    if (typeof r.id !== "string" || typeof r.condition !== "string") continue;
+    const conditions = Array.isArray(r.conditions) ? r.conditions : [];
+    const extract = r.extract && typeof r.extract === "object"
+      ? r.extract as BusinessRule["extract"] : {};
+    const applies = (r.applies_to ?? r.appliesTo) as unknown;
+    out.push({
+      id: r.id,
+      condition: r.condition,
+      conditions: conditions as BusinessRule["conditions"],
+      extract,
+      ...(Array.isArray(applies)
+        ? { applies_to: applies as NonNullable<BusinessRule["applies_to"]> }
+        : {}),
+    });
+  }
+  return out;
+}
+
+function defaultExtract(
+  field: string, declared?: LocatorCandidate,
+): LocatorCandidate {
+  return declared
+    ? { ...declared }
+    : { strategy: "test_id", value: field.replaceAll("_", "-") };
+}
+
+/** Scenario-declared extractable business assertions. Extract
+ *  locators stay on the trusted path and are never shown to the
+ *  unguided proposer. Reused-capability assertions are omitted so
+ *  an already-satisfied login check cannot complete a later gap. */
+function extractableAssertionsFrom(
+  project: Project, scenarioId: string, gaps: string[],
+): ExtractableBusinessAssertion[] {
+  const scenario = project.scenarios
+    .find((s) => s.data.id === scenarioId)?.data;
+  if (!scenario) return [];
+  const gapFor = (id: string): string | undefined => {
+    for (const gap of gaps) {
+      const capability = project.capabilities
+        .find((c) => c.data.id === gap)?.data;
+      if (capability?.assertionContracts?.includes(id)) return gap;
+    }
+    if (scenario.assertion_specs?.[id] && gaps.length === 1) return gaps[0];
+    return undefined;
+  };
+  const out: ExtractableBusinessAssertion[] = [];
+  const seen = new Set<string>();
+  for (const [id, spec] of Object.entries(scenario.assertion_specs ?? {})) {
+    const kind = spec.kind ?? "business_state";
+    if (!isStrongAssertion(kind)) continue;
+    const required = spec.evidence_required ?? [];
+    if (required.length === 0 && !spec.extract) continue;
+    const extract: Record<string, LocatorCandidate> = {};
+    for (const field of required) {
+      extract[field] = defaultExtract(field, spec.extract?.[field]);
+    }
+    for (const [field, locator] of Object.entries(spec.extract ?? {})) {
+      extract[field] = { ...locator };
+    }
+    const gap = gapFor(id);
+    out.push({
+      id,
+      ...(gap ? { gap } : {}),
+      contract: {
+        id,
+        kind,
+        ...(spec.description ? { description: spec.description } : {}),
+        expected: spec.expected ?? {},
+        evidence: { required: required.length > 0 ? required : Object.keys(extract) },
+        failure_policy: { on_missing_evidence: "fail" },
+      },
+      extract,
+    });
+    seen.add(id);
+  }
+  for (const id of scenario.assertions) {
+    if (seen.has(id)) continue;
+    const contract = project.assertions.find((a) => a.data.id === id)?.data;
+    if (!contract || !isStrongAssertion(contract.kind)) continue;
+    const gap = gapFor(id);
+    if (!gap) continue;
+    const extract: Record<string, LocatorCandidate> = {};
+    for (const field of contract.evidence.required) {
+      extract[field] = defaultExtract(
+        field, scenario.assertion_specs?.[id]?.extract?.[field]);
+    }
+    if (Object.keys(extract).length === 0) continue;
+    out.push({ id, gap, contract, extract });
+    seen.add(id);
+  }
+  return out;
+}
+
+function businessPostconditionsFrom(
+  project: Project, scenarioId: string,
+): BusinessPostcondition[] {
+  const scenario = project.scenarios
+    .find((s) => s.data.id === scenarioId)?.data as
+    Record<string, unknown> | undefined;
+  const raw = (scenario?.businessPostconditions
+    ?? scenario?.business_postconditions ?? []) as unknown[];
+  const out: BusinessPostcondition[] = [];
+  for (const item of raw) {
+    if (item === null || typeof item !== "object") continue;
+    const r = item as Record<string, unknown>;
+    if (typeof r.id !== "string" || typeof r.condition !== "string") continue;
+    const extract = r.extract && typeof r.extract === "object"
+      ? r.extract as BusinessPostcondition["extract"] : {};
+    out.push({
+      id: r.id,
+      condition: r.condition,
+      extract,
+      ...(Array.isArray(r.success)
+        ? { success: r.success as NonNullable<BusinessPostcondition["success"]> }
+        : {}),
+      ...(Array.isArray(r.rejected)
+        ? { rejected: r.rejected as NonNullable<BusinessPostcondition["rejected"]> }
+        : {}),
+    });
+  }
+  return out;
+}
+
 async function cmdExploreRun(
   positional: string[], flags: Record<string, string>,
 ): Promise<number> {
@@ -163,9 +354,23 @@ async function cmdExploreRun(
     console.error(`✗ scenario "${scenarioId}" not found`);
     return 1;
   }
+  const extractionProblems = extractionPreflightProblems(
+    project, { scenarioId });
+  if (extractionProblems.length > 0) {
+    for (const problem of extractionProblems) {
+      console.error(`✗ ${problem}`);
+    }
+    console.error(
+      "✗ exploration extraction preflight failed; provider not called");
+    return 1;
+  }
   const resolve = registryFromProject(project)
     .resolveScenario(scenarioId, "web", { environment: env.name });
   const plannedWrites = plannedWritesFrom(project, scenarioId);
+  const businessRules = businessRulesFrom(project, scenarioId);
+  const businessPostconditions = businessPostconditionsFrom(project, scenarioId);
+  const extractableAssertions = extractableAssertionsFrom(
+    project, scenarioId, resolve.gaps.map((g) => g.capabilityId));
   const inputRefs = (scenario.input_refs ?? {}) as Record<
     string, { description?: string } | undefined>;
   const availableInputRefs = Object.entries(inputRefs).map(
@@ -204,6 +409,19 @@ async function cmdExploreRun(
   for (const p of plannedWrites) {
     console.log(`    - ${p.actionKind} ${p.stepKey ?? p.intent ?? ""} `
       + `${p.target?.accessibleName ?? ""}`);
+  }
+  if (businessRules.length > 0) {
+    console.log(`  businessRules (${businessRules.length}, trusted conditions):`);
+    for (const rule of visibleBusinessRules(businessRules)) {
+      console.log(`    - ${rule.id}: ${rule.condition}`);
+    }
+  }
+  if (businessPostconditions.length > 0) {
+    console.log(
+      `  businessPostconditions (${businessPostconditions.length}, trusted conditions):`);
+    for (const rule of visibleBusinessPostconditions(businessPostconditions)) {
+      console.log(`    - ${rule.id}: ${rule.condition}`);
+    }
   }
   if (availableInputRefs.length > 0) {
     console.log(
@@ -267,7 +485,8 @@ async function cmdExploreRun(
     project, scenario, flags.env,
     async (fixtureFields) => {
       let resumeExistingSession = false;
-      if (resolve.resolved.length > 0) {
+      const runReuseSetup = async (label: string): Promise<boolean> => {
+        if (resolve.resolved.length === 0) return true;
         const resolvedIds = new Set(resolve.resolved.map((r) => r.capabilityId));
         const setupScenario = {
           ...scenario,
@@ -275,8 +494,8 @@ async function cmdExploreRun(
             resolvedIds.has(typeof c === "string" ? c : c.id)),
         };
         console.log(
-          `  reuse setup: executing ${[...resolvedIds].join(", ")} `
-          + "deterministically before exploration (zero LLM)");
+          `  ${label}: executing ${[...resolvedIds].join(", ")} `
+          + "deterministically (zero LLM)");
         try {
           const setupPlan = compileProjectScenario(
             project, setupScenario, flags.env);
@@ -291,16 +510,25 @@ async function cmdExploreRun(
             setupAssertionIds, fixtureFields, { keepWebSessionOpen: true });
           printRun(setupOutcome);
           if (!setupOutcome.passed) {
-            setupFailure = "reuse setup failed; exploration not started "
-              + "(fix reused knowledge/environment first)";
-            return { setupOutcome };
+            setupFailure = `${label} failed`
+              + (label === "restart setup"
+                ? "; exploration stopped"
+                : "; exploration not started")
+              + " (fix reused knowledge/environment first)";
+            return false;
           }
           resumeExistingSession = true;
+          return true;
         } catch (e) {
-          setupFailure = `reuse setup failed: ${(e as Error).message}; `
-            + "exploration not started";
-          return { setupOutcome };
+          setupFailure = `${label} failed: ${(e as Error).message}; `
+            + (label === "restart setup"
+              ? "exploration stopped"
+              : "exploration not started");
+          return false;
         }
+      };
+      if (!await runReuseSetup("reuse setup")) {
+        return { setupOutcome };
       }
       const recorder = new TraceRecorder({
         projectRoot: project.root, explorationId,
@@ -308,6 +536,9 @@ async function cmdExploreRun(
       });
       const session = new AgentBrowserExplorationSession({
         plannedActions: plannedWrites,
+        ...(businessRules.length > 0 ? { businessRules } : {}),
+        ...(businessPostconditions.length > 0
+          ? { businessPostconditions } : {}),
         ...(policyRules ? { policyRules } : {}),
         ...(unguided ? { plannedMatchMode: "resolved-target" as const } : {}),
         secretRefs: credentialSecrets,
@@ -321,8 +552,20 @@ async function cmdExploreRun(
         availableAssertionContracts,
         ...(availableInputRefs.length > 0 ? { availableInputRefs } : {}),
         ...(domainContext.length > 0 ? { domainContext } : {}),
+        ...(businessRules.length > 0 ? { businessRules } : {}),
+        ...(businessPostconditions.length > 0
+          ? { businessPostconditions } : {}),
+        ...(extractableAssertions.length > 0
+          ? { extractableAssertions } : {}),
         plannedActions: plannedWrites,
         exposePlannedWritesToProposer: !unguided,
+        restartFromGapStart: async () => {
+          // Same named session stays open. identity.login starts with
+          // `open /`, which reloads demo-shop and resets its in-memory
+          // page state even if the browser is still on a post-login page.
+          const ok = await runReuseSetup("restart setup");
+          if (!ok) throw new Error(setupFailure ?? "restart setup failed");
+        },
         context: {
           explorationId, scenarioId, environment: env.name,
           baseUrl: env.baseUrl,
@@ -330,6 +573,9 @@ async function cmdExploreRun(
           budget: {
             tokens: budgetTokens, steps: budgetSteps, wallClockMs: 15 * 60_000,
           },
+          app: project.recipes[0]?.data.steps[0]?.scope.app
+            ?? scenarioId.split(".")[0]
+            ?? "app",
         },
         finalizeTrace: () => recorder.finalize(),
         recordTraceEvent: (type, detail) => recorder.record(type, detail),
@@ -356,11 +602,27 @@ async function cmdExploreRun(
     return 1;
   }
   console.log(`  exploration ${result.status}`
-    + `${result.reason ? `: ${result.reason}` : ""} `
+    + `${result.recovery ? ` (${result.recovery} success)` : ""}`
+    + `${result.reason ? `: ${redactExploreCliText(result.reason)}` : ""} `
     + `(${result.cost.tokens} tokens, ${result.cost.steps} steps)`);
   if (result.negativeKnowledge) {
     writeNegativeKnowledge(project, result.negativeKnowledge);
     console.log(`  negative knowledge recorded: ${result.negativeKnowledge.id}`);
+  }
+  if (result.status !== "completed") {
+    const code = result.failureCode
+      ?? result.negativeKnowledge?.reason
+      ?? result.status;
+    console.error(formatExploreFailureDiagnostics({
+      code,
+      step: result.failureStep ?? result.cost.steps,
+      ...(result.failureStepKey ? { stepKey: result.failureStepKey } : {}),
+      executedActions: result.cost.actionsExecuted > 0,
+      ...(result.traceReference?.manifest
+        ? { tracePath: result.traceReference.manifest } : {}),
+      nextCommand: nextExploreCommand(code, scenarioId, project.root),
+      ...(result.reason ? { detail: result.reason } : {}),
+    }));
   }
   if (result.draftSteps.length === 0) {
     console.log("✗ no complete draft steps; no candidate written "
@@ -413,8 +675,16 @@ async function cmdExploreRun(
         }
       : {}),
     existingRecipeVersions,
+    ...(businessRules.length > 0 ? { businessRules } : {}),
   });
   for (const g of generated) {
+    const recipeSchema = validate("recipe", g.candidate.recipe);
+    if (!recipeSchema.valid) {
+      console.error(
+        `✗ generated candidate ${g.candidate.id} recipe fails recipe `
+        + `schema (${recipeSchema.errors.join("; ")}); refusing to write`);
+      return 1;
+    }
     const candidatePath = join(
       project.root, "candidates", `${g.candidate.id}.yaml`);
     if (existsSync(candidatePath)) {
@@ -767,7 +1037,7 @@ export async function cmdExplore(args: string[]): Promise<number> {
     }
     return await cmdExploreRun(positional, flags);
   } catch (e) {
-    console.error(`✗ rift explore: ${(e as Error).message}`);
+    console.error(`✗ rift explore: ${redactExploreCliText((e as Error).message)}`);
     return 1;
   }
 }

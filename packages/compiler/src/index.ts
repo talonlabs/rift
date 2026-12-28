@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
-import type {
-  Capability, ExecutionPlan, Lifecycle, PlanStep, Platform, Recipe, Scenario,
+import {
+  checkLocatorAnchor,
+  type Capability, type ExecutionPlan, type Lifecycle, type PlanStep,
+  type Platform, type Recipe, type Scenario,
 } from "@rift/contracts";
 
 export const COMPILER_VERSION = "0.1.0";
@@ -143,6 +145,8 @@ export function compileScenario(input: CompileInput): ExecutionPlan {
         scope: step.scope, semantic: step.semantic,
         locator_candidates: step.locator_candidates,
         ...(step.disambiguation ? { disambiguation: step.disambiguation } : {}),
+        ...(step.business_preconditions?.length
+          ? { business_preconditions: step.business_preconditions } : {}),
         action: step.action, assertions: step.assertions,
         dependsOn: index === 0 ? [] : [index - 1],
       });
@@ -191,41 +195,53 @@ export function compileScenario(input: CompileInput): ExecutionPlan {
 
 /** G4 (RFC §10.5): reject locators anchored on dynamic display values —
  *  prices, balances, percentages, times, dates, bare numbers — unless the
- *  candidate declares an explicit business_anchor (§4.3). */
-const DYNAMIC_PATTERNS: Array<{ re: RegExp; why: string }> = [
-  { re: /[¥$€£]\s*\d/, why: "currency amount" },
-  { re: /\d+(\.\d+)?\s*%/, why: "percentage" },
-  { re: /\b\d{1,2}:\d{2}(:\d{2})?\b/, why: "time of day" },
-  { re: /\b\d{4}[-/]\d{1,2}[-/]\d{1,2}\b/, why: "date" },
-  { re: /^\s*\d+(\.\d+)?\s*$/, why: "bare number" },
-  // Conduit favorite button: accessible name "( 0 )" -> "( 1 )" after
-  // favoriting; the count is mutable state, not identity (2026-12-21).
-  { re: /\(\s*\d+\s*\)/, why: "parenthesised mutable count" },
-  { re: /(余额|价格|金额|总价|balance|price|amount|total)[^\d]{0,6}\d/i, why: "labelled dynamic amount" },
-];
+ *  candidate declares an explicit business_anchor (§4.3). Shared with
+ *  exploration proposal validation via @rift/contracts. Entity
+ *  identifiers (ORD-*) are rejected as direct target names and allowed
+ *  as a scope_semantic description of the item itself. */
 export interface DynamicAnchorFinding { step_key: string; anchor: string; why: string; }
 export function checkDynamicValueAnchors(recipe: Recipe): {
   ok: boolean; findings: DynamicAnchorFinding[];
 } {
   const findings: DynamicAnchorFinding[] = [];
   for (const step of recipe.steps) {
-    const anchors: Array<{ text: string; declared: boolean }> = [];
+    const anchors: Array<{
+      text: string; declared: boolean;
+      kind: "name" | "description" | "accessible_name";
+    }> = [];
     for (const cand of step.locator_candidates) {
-      if (cand.name) anchors.push({ text: cand.name, declared: Boolean(cand.business_anchor) });
-      if (cand.description) anchors.push({ text: cand.description, declared: Boolean(cand.business_anchor) });
+      if (cand.name) {
+        anchors.push({
+          text: cand.name, declared: Boolean(cand.business_anchor), kind: "name",
+        });
+      }
+      if (cand.description) {
+        anchors.push({
+          text: cand.description, declared: Boolean(cand.business_anchor),
+          kind: cand.strategy === "scope_semantic" ? "description" : "name",
+        });
+      }
+      if (cand.discriminator?.name) {
+        anchors.push({
+          text: cand.discriminator.name,
+          declared: Boolean(cand.business_anchor),
+          kind: "name",
+        });
+      }
     }
     if (step.semantic.accessible_name) {
-      anchors.push({ text: step.semantic.accessible_name, declared: false });
+      anchors.push({
+        text: step.semantic.accessible_name, declared: false,
+        kind: "accessible_name",
+      });
     }
-    for (const { text, declared } of anchors) {
-      if (declared) continue;
-      for (const { re, why } of DYNAMIC_PATTERNS) {
-        if (re.test(text)) {
-          if (!findings.some((f) => f.step_key === step.step_key && f.anchor === text)) {
-            findings.push({ step_key: step.step_key, anchor: text, why });
-          }
-          break;
-        }
+    for (const { text, declared, kind } of anchors) {
+      const checked = checkLocatorAnchor(text, {
+        kind, businessAnchor: declared,
+      });
+      if (!checked.ok && checked.why
+        && !findings.some((f) => f.step_key === step.step_key && f.anchor === text)) {
+        findings.push({ step_key: step.step_key, anchor: text, why: checked.why });
       }
     }
   }

@@ -7,26 +7,32 @@ jobs:
   rift:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       # Phase 6 (RFC §16): the composite action validates the project,
       # drift-checks compiled plans, impact-selects scenarios for PRs,
       # runs deterministic zero-LLM regression, and uploads
       # JUnit/Markdown/metrics/dashboard report artifacts.
-      # Point this at wherever you vendor/publish RIFT, e.g.
-      #   uses: talonlabs/rift/.github/actions/rift@main
-      # or a local checkout path. Until then this step is a documented
-      # placeholder and the job only checks the template shape.
+      # The action builds RIFT from the pinned talonlabs/rift checkout;
+      # it does not require an npm install of @talonlabs/rift.
+      # This generated template keeps the step disabled until the project
+      # has TESTED/STABLE recipes and committed generated plans. A fresh
+      # `rift init` example is UNVERIFIED, so enabling the action here
+      # would fail honestly rather than report a fake green.
       - name: RIFT validate + impact regression + reports
         if: false
-        uses: talonlabs/rift/.github/actions/rift@main
+        id: rift
+        uses: talonlabs/rift/.github/actions/rift@dccef91ce24dc58f44ef7c1fec5a5e9b3ef1e06e # v0.1.0
         with:
           project: .
-          base-ref: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || '' }}
+          env: ""
+          base-ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
+          run-regression: "true"
+          report-dir: rift-reports
       - name: Post PR summary (enable with the step above)
         if: false && github.event_name == 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh pr comment "${{ github.event.pull_request.number }}" --body-file rift-reports/summary.md
-      - run: echo "Enable the RIFT action step above once RIFT is vendored/published for this project."
+      - run: echo "Enable the RIFT action step above once this project has TESTED/STABLE recipes and committed generated plans."

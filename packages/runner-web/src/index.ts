@@ -2,13 +2,17 @@ import { execFile } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  browserSessionName, cssStringEscape, resolveSemanticScope, stripIconGlyphs,
-  testIdSelector, type EvidenceReference, type ExecutionPlan,
-  type LocatorCandidate, type PlanStep, type RunnerContext,
+  browserSessionName, cssStringEscape, evaluateBusinessPreconditions,
+  extractFieldsForPreconditions, isCssSelector, matchesDiscriminator,
+  parseSnapshotTree, PRECONDITION_FAILED, resolveSemanticScope,
+  stripIconGlyphs, testIdSelector, type EvidenceReference,
+  type ExecutionPlan, type LocatorCandidate, type PlanStep,
+  type RunnerContext,
 } from "@rift/contracts";
 import { capEvidenceText, createEvidenceReference } from "@rift/evidence";
 import {
-  assertCapabilities, type AdapterCapabilities, type HealthcheckResult,
+  assertCapabilities, checkRunnerExtraction, formatExtractionError,
+  type AdapterCapabilities, type ExtractionCause, type HealthcheckResult,
   type RunnerAdapter, type RunnerResult, type StepResult,
 } from "@rift/runner-protocol";
 
@@ -46,7 +50,7 @@ function parseJsonData(stdout: string): Record<string, unknown> | undefined {
 // testId/container cannot terminate the attribute string, alter
 // selector structure, or break out of the container scope. Re-exported
 // for contract tests.
-export { cssStringEscape, testIdSelector };
+export { cssStringEscape, isCssSelector, testIdSelector };
 
 /**
  * Hardening P0-1: an adapter_native value may only be scoped by composing
@@ -56,15 +60,6 @@ export { cssStringEscape, testIdSelector };
  * branches would escape the container prefix) cannot honor scope — they
  * must fail explicitly, never silently act on a global first match.
  */
-export function isCssSelector(value: string): boolean {
-  const v = value.trim();
-  if (!v || v.includes(",")) return false;
-  if (/^(text|role|label|placeholder|testid|id|ref)=/i.test(v)) return false;
-  if (v.startsWith("@") || v.startsWith("/") || v.startsWith("(")) return false;
-  // Tag / universal / id / class / attribute / combinator-led selectors.
-  return /^(\*|[a-zA-Z][\w-]*|[.#[]|>)/.test(v)
-    && !/^[a-zA-Z][\w-]*\s*=/.test(v);
-}
 export function scopedNativeSelector(
   value: string, container?: string,
 ): string {
@@ -239,12 +234,23 @@ export class AgentBrowserWebAdapter implements RunnerAdapter {
       // Candidates observed on a CDN-icon page may carry private-use
       // glyphs; snapshotRefs strips them, so compare the stripped form.
       const name = stripIconGlyphs(candidate.name ?? "");
-      const { refs } = await this.snapshotRefs(container);
+      const { refs, text } = await this.snapshotRefs(container);
       const exact = candidate.exact !== false;
       const hits = refs.filter((r) => r.role.toLowerCase() === role.toLowerCase()
         && (exact ? r.name === name
           : r.name.toLowerCase().includes(name.toLowerCase())));
-      return { matches: hits.length, ...(hits[0] ? { ref: hits[0].ref } : {}) };
+      const filtered = candidate.discriminator
+        ? hits.filter((hit) => {
+          const node = parseSnapshotTree(text).flatMap(function walk(n): typeof n[] {
+            return [n, ...n.children.flatMap(walk)];
+          }).find((n) => n.ref === hit.ref);
+          return node ? matchesDiscriminator(node, candidate) : false;
+        })
+        : hits;
+      return {
+        matches: filtered.length,
+        ...(filtered[0] ? { ref: filtered[0].ref } : {}),
+      };
     }
     if (candidate.strategy === "scope_semantic") {
       // List-item semantic scope: anchor text (description) + target
@@ -432,47 +438,129 @@ export class AgentBrowserWebAdapter implements RunnerAdapter {
     }
   }
 
+  private extractionError(
+    field: string, candidate: LocatorCandidate, cause: ExtractionCause,
+    detail?: string,
+  ): Error {
+    return Object.assign(
+      new Error(formatExtractionError(field, candidate, cause, detail)),
+      { code: `EXTRACT_${cause.toUpperCase()}` },
+    );
+  }
+
+  private async readExtractedText(
+    step: PlanStep, field: string, candidate: LocatorCandidate,
+  ): Promise<string> {
+    if (candidate.strategy === "adapter_native") {
+      const selector = candidate.value ?? "";
+      const matches = await this.countSelector(selector);
+      if (matches === 0) {
+        throw this.extractionError(field, candidate, "not_found");
+      }
+      if (matches > 1) {
+        throw this.extractionError(
+          field, candidate, "ambiguous",
+          `matched ${matches} elements; refusing to read the first`);
+      }
+      const r = await this.run(["get", "text", selector, "--json"]);
+      const data = parseJsonData(r.stdout);
+      const text = typeof data?.text === "string" ? data.text.trim() : "";
+      if (!text) throw this.extractionError(field, candidate, "not_found");
+      return text;
+    }
+    try {
+      const located = await this.locate([candidate], undefined, step.step_key);
+      let text: string | undefined;
+      if (candidate.strategy === "test_id" && candidate.value) {
+        const r = await this.run(
+          ["get", "text", testIdSelector(candidate.value), "--json"]);
+        const data = parseJsonData(r.stdout);
+        text = typeof data?.text === "string" ? data.text.trim() : undefined;
+      } else if (candidate.strategy === "role_name") {
+        if (located.ref) {
+          // Use the resolved runtime ref: exact name matching in
+          // snapshotRefs ignores icon-font private-use glyphs, whereas
+          // agent-browser `find --exact` compares the raw name.
+          const r = await this.run(
+            ["get", "text", `@${located.ref}`, "--json"]);
+          const data = parseJsonData(r.stdout);
+          text = typeof data?.text === "string" ? data.text.trim() : undefined;
+        } else {
+          const args = ["find", "role", candidate.role ?? "", "text",
+            "--name", candidate.name ?? ""];
+          if (candidate.exact !== false) args.push("--exact");
+          const r = await this.run(args);
+          text = r.code === 0 ? r.stdout.trim().replace(/^✓\s*/, "") : undefined;
+        }
+      } else if (candidate.strategy === "scope_semantic" && located.ref) {
+        const r = await this.run(
+          ["get", "text", `@${located.ref}`, "--json"]);
+        const data = parseJsonData(r.stdout);
+        text = typeof data?.text === "string" ? data.text.trim() : undefined;
+      }
+      if (text) return text;
+      throw this.extractionError(field, candidate, "not_found");
+    } catch (e) {
+      const err = e as Error & { code?: string };
+      if (err.code?.startsWith("EXTRACT_")) throw err;
+      if (err.code === "AMBIGUOUS_LOCATOR") {
+        throw this.extractionError(field, candidate, "ambiguous", err.message);
+      }
+      if (err.code === "UNSUPPORTED_SCOPED_LOCATOR") {
+        throw this.extractionError(field, candidate, "unsupported", err.message);
+      }
+      throw this.extractionError(
+        field, candidate, "not_found", err.message);
+    }
+  }
+
+  private async assertBusinessPreconditions(step: PlanStep): Promise<void> {
+    const rules = step.business_preconditions ?? [];
+    if (rules.length === 0) return;
+    const extract = extractFieldsForPreconditions(rules);
+    const evidence: Record<string, string> = {};
+    for (const [field, candidate] of Object.entries(extract)) {
+      try {
+        evidence[field] = await this.readExtractedText(step, field, candidate);
+      } catch {
+        // Missing or ambiguous evidence fails closed below.
+      }
+    }
+    const checked = evaluateBusinessPreconditions(rules, evidence);
+    if (!checked.ok) {
+      throw Object.assign(new Error(checked.reason), {
+        code: PRECONDITION_FAILED,
+      });
+    }
+  }
+
   private async extractFields(
     step: PlanStep,
   ): Promise<Record<string, string>> {
     const fields: Record<string, string> = {};
     for (const [field, candidate] of Object.entries(step.action.extract ?? {})) {
+      const support = checkRunnerExtraction("web", candidate);
+      if (!support.ok) {
+        throw this.extractionError(
+          field, candidate, "unsupported", support.message);
+      }
       const deadline = Date.now() + this.locateTimeoutMs;
+      let lastError: Error | undefined;
       for (;;) {
-        let text: string | undefined;
         try {
-          const located = await this.locate([candidate], undefined, step.step_key);
-          if (candidate.strategy === "test_id" && candidate.value) {
-            const r = await this.run(
-              ["get", "text", testIdSelector(candidate.value), "--json"]);
-            const data = parseJsonData(r.stdout);
-            text = typeof data?.text === "string" ? data.text.trim() : undefined;
-          } else if (candidate.strategy === "role_name") {
-            if (located.ref) {
-              // Use the resolved runtime ref: exact name matching in
-              // snapshotRefs ignores icon-font private-use glyphs, whereas
-              // agent-browser `find --exact` compares the raw name.
-              const r = await this.run(
-                ["get", "text", `@${located.ref}`, "--json"]);
-              const data = parseJsonData(r.stdout);
-              text = typeof data?.text === "string" ? data.text.trim() : undefined;
-            } else {
-              const args = ["find", "role", candidate.role ?? "", "text",
-                "--name", candidate.name ?? ""];
-              if (candidate.exact !== false) args.push("--exact");
-              const r = await this.run(args);
-              text = r.code === 0 ? r.stdout.trim().replace(/^✓\s*/, "") : undefined;
-            }
-          } else if (candidate.strategy === "scope_semantic" && located.ref) {
-            const r = await this.run(
-              ["get", "text", `@${located.ref}`, "--json"]);
-            const data = parseJsonData(r.stdout);
-            text = typeof data?.text === "string" ? data.text.trim() : undefined;
-          }
-        } catch { text = undefined; }
-        if (text) { fields[field] = text; break; }
+          fields[field] = await this.readExtractedText(step, field, candidate);
+          lastError = undefined;
+          break;
+        } catch (e) {
+          lastError = e as Error;
+          const code = (e as { code?: string }).code;
+          if (code === "EXTRACT_UNSUPPORTED") throw e;
+        }
         if (Date.now() >= deadline) break;
         await new Promise((res) => setTimeout(res, 200));
+      }
+      if (!fields[field]) {
+        throw lastError ?? this.extractionError(field, candidate, "not_found");
       }
     }
     return fields;
@@ -497,6 +585,7 @@ export class AgentBrowserWebAdapter implements RunnerAdapter {
       }
       const t0 = Date.now();
       try {
+        await this.assertBusinessPreconditions(step);
         let locator: StepResult["locator"];
         if (step.action.kind === "open") {
           const base = context.baseUrl ?? plan.baseUrl ?? "";

@@ -441,7 +441,7 @@ describe("PR #10 failed provider usage fallback", () => {
     expect(result.cost.tokens).toBe(result.cost.estimatedTokens);
     expect(result.cost.inputTokens).toBe(0);
     expect(result.cost.outputTokens).toBe(0);
-    expect(result.negativeKnowledge?.reason).toBe("ENV_UNAVAILABLE");
+    expect(result.negativeKnowledge?.reason).toBe("PROVIDER_ERROR");
     expect(result.negativeKnowledge?.tokens_used).toBe(result.cost.tokens);
     expect(session.performCalls).toBe(0);
   });
@@ -565,7 +565,7 @@ describe("PR #10 failed provider usage fallback", () => {
     expect(result.cost.tokens).toBe(result.cost.estimatedTokens);
     expect(result.cost.inputTokens).toBe(0);
     expect(result.cost.outputTokens).toBe(0);
-    expect(result.negativeKnowledge?.reason).toBe("ENV_UNAVAILABLE");
+    expect(result.negativeKnowledge?.reason).toBe("PROVIDER_ERROR");
     expect(result.negativeKnowledge?.tokens_used).toBe(result.cost.tokens);
     expect(session.performCalls).toBe(0);
   });

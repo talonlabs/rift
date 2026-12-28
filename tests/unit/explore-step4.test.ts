@@ -87,6 +87,7 @@ describe("Step 4 candidate generation from fake exploration", () => {
     // Quality-first locator order: role_name before test_id.
     expect(step?.locator_candidates.map((l) => l.strategy))
       .toEqual(["role_name", "test_id"]);
+    expect(step?.scope.container).toBe("order-actions");
     expect(step?.assertions).toEqual([
       { kind: "business_state", contract: "refund.requested" }]);
     expect(step?.disambiguation?.description).toContain("order-actions");

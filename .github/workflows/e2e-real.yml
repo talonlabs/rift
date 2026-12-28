@@ -1,11 +1,10 @@
 name: e2e-real
 
-# Real-browser E2E (Hardening P1-1): real agent-browser + real Chrome
-# against examples/demo-shop. Deliberately NOT on push/pull_request —
-# default CI (ci.yml) stays fake/deterministic, offline and fast. This
-# workflow runs on demand and weekly to catch upstream agent-browser /
-# Chrome drift. Local equivalent: scripts/e2e-real.sh
-# (docs/guides/e2e-real.md).
+# Real-browser E2E (Hardening P1-1) and the pre-registered v0.2
+# real-web benchmark. Deliberately NOT on push/pull_request —
+# default CI (ci.yml) stays fake/deterministic, offline and fast.
+# This workflow runs on demand and weekly. Local equivalents:
+# scripts/e2e-real.sh and scripts/bench-v02.mjs --mode real.
 on:
   workflow_dispatch:
   schedule:
@@ -97,5 +96,60 @@ jobs:
             /tmp/rift-e2e-project/.rift/runs
             /tmp/demo-shop.log
             /tmp/rift-e2e-sha256.txt
+          if-no-files-found: ignore
+          retention-days: 14
+
+  bench-v02-real:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10.34.10
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Skip when BYOK secrets are absent
+        id: gate
+        env:
+          RIFT_SECRET_STEP5_PROVIDER_KEY: ${{ secrets.STEP5_PROVIDER_KEY }}
+        run: |
+          if [ -z "${RIFT_SECRET_STEP5_PROVIDER_KEY}" ]; then
+            echo "No BYOK provider secret configured; skipping live bench-v02."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Install agent-browser and Chrome
+        if: steps.gate.outputs.skip != 'true'
+        run: |
+          npm install -g "agent-browser@0.45.1"
+          agent-browser install --with-deps
+      - name: Run pre-registered real-mode benchmark
+        if: steps.gate.outputs.skip != 'true'
+        env:
+          RIFT_SECRET_STEP5_PROVIDER_KEY: ${{ secrets.STEP5_PROVIDER_KEY }}
+          RIFT_SECRET_SAUCEDEMO_USERNAME: ${{ secrets.SAUCEDEMO_USERNAME }}
+          RIFT_SECRET_SAUCEDEMO_PASSWORD: ${{ secrets.SAUCEDEMO_PASSWORD }}
+          RIFT_SECRET_DEMO_USERNAME: demo-user
+          RIFT_SECRET_DEMO_PASSWORD: demo-pass
+          STEP5_PROVIDER_MODEL: ${{ vars.STEP5_PROVIDER_MODEL }}
+          STEP5_PROVIDER_BASE_URL: ${{ vars.STEP5_PROVIDER_BASE_URL }}
+          BENCH_SECOND_MODEL: ${{ vars.BENCH_SECOND_MODEL }}
+          # Real mode refuses to start without BENCH_SECOND_MODEL and
+          # hosted Sauce Demo secrets. Fixture credentials are not used.
+        run: |
+          mkdir -p /tmp/rift-bench-v02-real
+          node scripts/bench-v02.mjs --mode real --out /tmp/rift-bench-v02-real
+      - name: Upload redacted benchmark evidence
+        if: always() && steps.gate.outputs.skip != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bench-v02-real-${{ github.run_id }}
+          path: /tmp/rift-bench-v02-real
           if-no-files-found: ignore
           retention-days: 14

@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Swag Labs</title>
+<style>
+  body { font-family: sans-serif; margin: 2rem; }
+  .inventory_item { border: 1px solid #ccc; margin: 0.75rem 0; padding: 0.75rem; }
+  button, a { margin: 0.25rem; }
+  [hidden] { display: none; }
+</style>
+</head>
+<body>
+<!-- Deterministic local Sauce Demo-shaped fixture. No data-testid.
+     Product name/price are CSS-extractable. Cart/Checkout stay denied. -->
+<section id="page-login">
+  <h1>Swag Labs</h1>
+  <h4>Accepted usernames are:</h4>
+  <form id="login-form">
+    <label>Username <input id="user-name" name="user-name" aria-label="Username"></label>
+    <label>Password <input id="password" name="password" type="password" aria-label="Password"></label>
+    <button type="submit" id="login-button">Login</button>
+    <p id="login-error"></p>
+  </form>
+</section>
+
+<section id="page-inventory" hidden>
+  <button type="button" id="open-menu">Open Menu</button>
+  <a href="/cart.html" id="cart-link">Cart</a>
+  <h1>Products</h1>
+  <div class="inventory_list" id="inventory-list"></div>
+</section>
+
+<section id="page-detail" hidden>
+  <button type="button" id="back-products">Back to products</button>
+  <div class="inventory_details_name" id="detail-name"></div>
+  <div class="inventory_details_price" id="detail-price"></div>
+  <button type="button" id="detail-add">Add to cart</button>
+</section>
+
+<section id="page-cart" hidden>
+  <h1>Your Cart</h1>
+  <button type="button" id="checkout">Checkout</button>
+  <button type="button" id="continue-shopping">Continue Shopping</button>
+</section>
+
+<script src="/app.js"></script>
+</body>
+</html>

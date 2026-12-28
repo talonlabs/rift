@@ -1,10 +1,13 @@
-# Deterministic CI (push/PR): fake agent-browser/agent-device/k6, no
+# Deterministic CI (push to main / pull_request): fake agent-browser/agent-device/k6, no
 # network/Chrome/device. Real-browser E2E is separate and non-gating:
 # .github/workflows/e2e-real.yml (manual/weekly).
 # Third-party actions are pinned to full commit SHAs (version in the
 # trailing comment); Dependabot (.github/dependabot.yml) proposes bumps.
 name: ci
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
 jobs:
   build:
     runs-on: ubuntu-latest

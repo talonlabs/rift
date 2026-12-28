@@ -1,0 +1,27 @@
+schemaVersion: "0.1"
+project:
+  name: minimal-api
+  description: "Minimal API-only RIFT example: one health endpoint, one capability, one scenario"
+framework:
+  version: "0.1.0"
+  ai:
+    enabled: false
+runners:
+  - api
+lifecycle:
+  passesToTested: 1
+  passesToStable: 2
+  agingDays: 14
+regression:
+  llm: false
+  failOnUnknown: true
+evolution:
+  autoPromote: false
+  requireIndependentVerification: true
+  preserveStableVersions: true
+environments:
+  local:
+    baseUrl: http://127.0.0.1:4180
+credentials:
+  api_token:
+    secret: minimal-api-token

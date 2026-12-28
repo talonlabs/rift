@@ -1,12 +1,13 @@
 # Real-browser E2E (agent-browser + Chrome)
 
 Default CI is deliberately **fake and deterministic**: `ci.yml` runs on
-every push/PR with `tests/fixtures/fake-agent-browser.mjs`, no Chrome, no
-network. That keeps the gate fast and reproducible, but it cannot catch
-upstream drift in the real `agent-browser` CLI or Chrome.
+pushes to `main` and on pull requests with
+`tests/fixtures/fake-agent-browser.mjs`, no Chrome, no network. That
+keeps the gate fast and reproducible, but it cannot catch upstream
+drift in the real `agent-browser` CLI or Chrome.
 
-The real-browser check therefore lives in two places, neither of which
-gates pushes or PRs:
+The real-browser check and the v0.2 real-mode benchmark therefore live
+outside default CI. Neither gates pushes or PRs:
 
 | Where | When |
 |---|---|

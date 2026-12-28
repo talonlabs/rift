@@ -1,0 +1,24 @@
+id: catalog.view_flow
+name: View a catalog item (unguided, read-only)
+tags: [catalog, fixture, unguided]
+capabilities: [catalog.open, catalog.view]
+assertions: [catalog.listed]
+assertion_specs:
+  item.viewed:
+    kind: business_state
+    description: The catalog detail page shows the item title and price
+    expected:
+      entity: item
+      fields:
+        item_title: A Light in the Attic
+        item_price: "£51.77"
+    evidence_required:
+      - item_title
+      - item_price
+    extract:
+      item_title:
+        strategy: adapter_native
+        value: ".product_title"
+      item_price:
+        strategy: adapter_native
+        value: ".price_color"

@@ -5,30 +5,63 @@
  * api_key_secret,base_url}` fields and the matching
  * `credentials.<name>.secret` reference. The API key value is never
  * accepted, printed, or written: it stays in the environment variable
- * `RIFT_SECRET_<REF>` and is resolved at runtime. No network calls are
- * made; `--check` reports readiness without writing.
+ * `RIFT_SECRET_<REF>` and is resolved at runtime. `--check` is offline
+ * by default; `--check --live` sends one minimal provider probe.
  */
-import { validateProviderBaseUrl } from "@rift/explorer";
+import {
+  DEFAULT_OLLAMA_BASE_URL,
+  allowsKeylessOllama,
+  isSupportedAiProvider,
+  probeProviderConfiguration,
+  unsupportedProviderMessage,
+  validateProviderBaseUrl,
+} from "@rift/explorer";
 import { validate } from "@rift/schema";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parse as parseYaml, parseDocument } from "yaml";
-import { secretEnvName, validateByokSecret } from "../project.js";
+import { secretEnvName, validateAiProviderAuth, validateByokSecret } from "../project.js";
 
-const SUPPORTED_PROVIDERS = ["openai-compatible", "openai"] as const;
 const SECRET_REF_PATTERN = /^[a-z0-9][a-z0-9._-]*$/;
 const CREDENTIAL_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_-]*$/;
 const DEFAULT_BASE_URL = "https://api.openai.com/v1";
+const PRESET_NAMES = ["openai", "deepseek", "openrouter", "ollama"] as const;
+type PresetName = typeof PRESET_NAMES[number];
+const PRESETS: Record<PresetName, {
+  provider: string;
+  baseUrl: string;
+  apiKeySecret?: string;
+}> = {
+  openai: {
+    provider: "openai",
+    baseUrl: "https://api.openai.com/v1",
+    apiKeySecret: "openai-api-key",
+  },
+  deepseek: {
+    provider: "openai-compatible",
+    baseUrl: "https://api.deepseek.com/v1",
+    apiKeySecret: "deepseek-api-key",
+  },
+  openrouter: {
+    provider: "openai-compatible",
+    baseUrl: "https://openrouter.ai/api/v1",
+    apiKeySecret: "openrouter-api-key",
+  },
+  ollama: {
+    provider: "ollama",
+    baseUrl: DEFAULT_OLLAMA_BASE_URL,
+  },
+};
 const FORBIDDEN_FLAGS = new Set([
   "api-key", "apikey", "key", "token", "password", "secret", "value",
   "plaintext",
 ]);
 const BOOLEAN_FLAGS = new Set([
-  "enable", "disable", "no-base-url", "check",
+  "enable", "disable", "no-base-url", "check", "live",
 ]);
 const VALUE_FLAGS = new Set([
   "project", "provider", "model", "base-url", "api-key-secret",
-  "credential",
+  "credential", "preset",
 ]);
 
 interface ConfigureOptions {
@@ -36,18 +69,20 @@ interface ConfigureOptions {
   enable: boolean;
   disable: boolean;
   check: boolean;
+  live: boolean;
   clearBaseUrl: boolean;
   provider?: string;
   model?: string;
   baseUrl?: string;
   apiKeySecret?: string;
   credential?: string;
+  preset?: string;
 }
 
 function parseConfigureArgs(args: string[]): ConfigureOptions {
   const opts: ConfigureOptions = {
     project: ".", enable: false, disable: false, check: false,
-    clearBaseUrl: false,
+    live: false, clearBaseUrl: false,
   };
   const seen = new Set<string>();
   for (let i = 0; i < args.length; i++) {
@@ -73,6 +108,7 @@ function parseConfigureArgs(args: string[]): ConfigureOptions {
       if (name === "enable") opts.enable = true;
       else if (name === "disable") opts.disable = true;
       else if (name === "no-base-url") opts.clearBaseUrl = true;
+      else if (name === "live") opts.live = true;
       else opts.check = true;
       continue;
     }
@@ -94,6 +130,7 @@ function parseConfigureArgs(args: string[]): ConfigureOptions {
     else if (name === "model") opts.model = value;
     else if (name === "base-url") opts.baseUrl = value;
     else if (name === "api-key-secret") opts.apiKeySecret = value;
+    else if (name === "preset") opts.preset = value;
     else opts.credential = value;
   }
   if (opts.enable && opts.disable) {
@@ -105,11 +142,22 @@ function parseConfigureArgs(args: string[]): ConfigureOptions {
   const mutating = opts.enable || opts.disable || opts.clearBaseUrl
     || opts.provider !== undefined || opts.model !== undefined
     || opts.baseUrl !== undefined || opts.apiKeySecret !== undefined
-    || opts.credential !== undefined;
+    || opts.credential !== undefined || opts.preset !== undefined;
   if (opts.check && mutating) {
     throw new Error("--check is read-only and cannot be combined with configuration flags");
   }
+  if (opts.live && !opts.check) {
+    throw new Error("--live requires --check (offline by default; pass --check --live to probe)");
+  }
   return opts;
+}
+
+function isPresetName(value: string): value is PresetName {
+  return (PRESET_NAMES as readonly string[]).includes(value);
+}
+
+function defaultBaseUrlFor(provider: string): string {
+  return provider === "ollama" ? DEFAULT_OLLAMA_BASE_URL : DEFAULT_BASE_URL;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -129,7 +177,7 @@ function stringField(
 }
 
 function supportedProvider(provider: string): boolean {
-  return (SUPPORTED_PROVIDERS as readonly string[]).includes(provider);
+  return isSupportedAiProvider(provider);
 }
 
 function matchingCredential(
@@ -153,8 +201,9 @@ function printSummary(profile: Record<string, unknown>): void {
   const enabled = ai?.enabled === true;
   const provider = stringField(ai, "provider") ?? "openai-compatible (default)";
   const model = stringField(ai, "model") ?? "(not configured)";
+  const providerId = stringField(ai, "provider") ?? "openai-compatible";
   const baseUrl = stringField(ai, "base_url")
-    ?? `${DEFAULT_BASE_URL} (default)`;
+    ?? `${defaultBaseUrlFor(providerId)} (default)`;
   const ref = stringField(ai, "api_key_secret");
   console.log(`  framework.ai.enabled: ${enabled}`);
   console.log(`  provider: ${provider}`);
@@ -197,13 +246,14 @@ export function configurationChecks(
   if (supportedProvider(provider)) {
     pass(`provider "${provider}" has a Step 3 adapter`);
   } else {
-    bad(`provider "${provider}" has no Step 3 adapter (supported: ${SUPPORTED_PROVIDERS.join(", ")})`);
+    bad(unsupportedProviderMessage(provider));
   }
 
   const model = stringField(ai, "model");
   if (model) pass(`model is configured: ${model}`);
   else bad("framework.ai.model is not configured (pass --model <model-id>)");
 
+  const baseUrl = stringField(ai, "base_url") ?? defaultBaseUrlFor(provider);
   const ref = stringField(ai, "api_key_secret");
   if (ref && SECRET_REF_PATTERN.test(ref)) {
     pass(`BYOK secret reference is declared: ${ref} (reference only)`);
@@ -215,31 +265,64 @@ export function configurationChecks(
     const envName = secretEnvName(ref);
     if (process.env[envName]) pass(`${envName} is set (value not shown)`);
     else bad(`${envName} is not set (export the key; never store it in the project)`);
+  } else if (allowsKeylessOllama(provider, baseUrl)) {
+    pass("keyless loopback Ollama: api_key_secret is optional");
   } else {
     bad("framework.ai.api_key_secret is not configured (reference only, never plaintext)");
   }
 
-  const baseUrl = stringField(ai, "base_url");
-  if (baseUrl) {
+  const declaredBaseUrl = stringField(ai, "base_url");
+  if (declaredBaseUrl) {
     try {
-      validateProviderBaseUrl(baseUrl);
-      pass(`base URL is allowed: ${baseUrl}`);
+      validateProviderBaseUrl(declaredBaseUrl);
+      pass(`base URL is allowed: ${declaredBaseUrl}`);
     } catch (e) {
       bad((e as Error).message);
     }
   } else {
-    pass(`base URL uses provider default (${DEFAULT_BASE_URL})`);
+    pass(`base URL uses provider default (${defaultBaseUrlFor(provider)})`);
   }
   return checks;
 }
 
-function checkConfiguration(profile: Record<string, unknown>): number {
+async function checkConfiguration(
+  profile: Record<string, unknown>, live: boolean,
+): Promise<number> {
   let failures = 0;
   for (const check of configurationChecks(profile)) {
     if (check.ok) console.log(`✓ ${check.message}`);
     else {
       failures++;
       console.log(`✗ ${check.message}`);
+    }
+  }
+
+  if (live) {
+    if (failures > 0) {
+      console.log("✗ live probe skipped: fix offline configuration checks first");
+    } else {
+      const ai = asRecord(asRecord(profile.framework)?.ai);
+      const provider = stringField(ai, "provider") ?? "openai-compatible";
+      const model = stringField(ai, "model") ?? "";
+      const baseUrl = stringField(ai, "base_url") ?? defaultBaseUrlFor(provider);
+      const ref = stringField(ai, "api_key_secret");
+      const apiKey = ref ? process.env[secretEnvName(ref)] : undefined;
+      const timeoutRaw = process.env.RIFT_PROVIDER_PROBE_TIMEOUT_MS;
+      const timeoutMs = timeoutRaw && /^\d+$/.test(timeoutRaw)
+        ? Number(timeoutRaw) : undefined;
+      const probe = await probeProviderConfiguration({
+        provider,
+        model,
+        baseUrl,
+        ...(apiKey ? { apiKey } : {}),
+        ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+      });
+      if (probe.ok) {
+        console.log(`✓ ${probe.message}`);
+      } else {
+        failures++;
+        console.log(`✗ ${probe.message}`);
+      }
     }
   }
 
@@ -257,7 +340,7 @@ function reportInvalid(errors: string[]): number {
   return 1;
 }
 
-export function cmdConfigure(args: string[]): number {
+export async function cmdConfigure(args: string[]): Promise<number> {
   const opts = parseConfigureArgs(args);
   const root = resolve(opts.project);
   const profilePath = join(root, "rift.yaml");
@@ -272,12 +355,12 @@ export function cmdConfigure(args: string[]): number {
   const profile = asRecord(parsed);
   if (!profile) throw new Error("rift.yaml must be a YAML mapping");
 
-  if (opts.check) return checkConfiguration(profile);
+  if (opts.check) return checkConfiguration(profile, opts.live);
 
   const mutating = opts.enable || opts.disable || opts.clearBaseUrl
     || opts.provider !== undefined || opts.model !== undefined
     || opts.baseUrl !== undefined || opts.apiKeySecret !== undefined
-    || opts.credential !== undefined;
+    || opts.credential !== undefined || opts.preset !== undefined;
   if (!mutating) {
     console.log(`▶ configure ${profilePath} (read-only; pass flags to change)`);
     printSummary(profile);
@@ -301,12 +384,34 @@ export function cmdConfigure(args: string[]): number {
     ai = existing;
   }
 
+  if (opts.preset !== undefined) {
+    const presetName = opts.preset.trim().toLowerCase();
+    if (!isPresetName(presetName)) {
+      return reportInvalid([
+        `unknown --preset "${opts.preset}" (supported: ${PRESET_NAMES.join(", ")})`,
+      ]);
+    }
+    if (opts.model === undefined || opts.model.trim().length === 0) {
+      return reportInvalid([
+        `--preset ${presetName} requires --model <model-id>; RIFT does not invent a default model`,
+      ]);
+    }
+    const preset = PRESETS[presetName];
+    if (opts.provider === undefined) ai.provider = preset.provider;
+    if (opts.baseUrl === undefined && !opts.clearBaseUrl) {
+      ai.base_url = preset.baseUrl;
+    }
+    if (opts.apiKeySecret === undefined && preset.apiKeySecret) {
+      ai.api_key_secret = preset.apiKeySecret;
+    }
+    if (presetName === "ollama" && opts.apiKeySecret === undefined) {
+      delete ai.api_key_secret;
+    }
+  }
   if (opts.provider !== undefined) {
     const provider = opts.provider.trim();
     if (!supportedProvider(provider)) {
-      return reportInvalid([
-        `framework.ai.provider "${provider}" has no Step 3 adapter (supported: ${SUPPORTED_PROVIDERS.join(", ")})`,
-      ]);
+      return reportInvalid([unsupportedProviderMessage(provider)]);
     }
     ai.provider = provider;
   }
@@ -349,19 +454,25 @@ export function cmdConfigure(args: string[]): number {
   if (ai.enabled === undefined) ai.enabled = false;
 
   if (ai.enabled === true) {
+    const provider = stringField(ai, "provider") ?? "openai-compatible";
+    const resolvedBaseUrl = stringField(ai, "base_url") ?? defaultBaseUrlFor(provider);
+    const keyless = allowsKeylessOllama(provider, resolvedBaseUrl);
     const missing: string[] = [];
     if (!stringField(ai, "model")) missing.push("model (--model <model-id>)");
-    if (!stringField(ai, "api_key_secret")) {
+    if (!stringField(ai, "api_key_secret") && !keyless) {
       missing.push("api_key_secret (--api-key-secret <reference>)");
     }
     if (missing.length > 0) {
-      return reportInvalid([`cannot enable framework.ai: missing ${missing.join(", ")}`]);
-    }
-    const provider = stringField(ai, "provider") ?? "";
-    if (!supportedProvider(provider)) {
+      const keylessHint = !stringField(ai, "api_key_secret") && !keyless
+        ? "; keyless auth is allowed only for loopback Ollama "
+          + "(provider ollama and http://127.0.0.1 / localhost / [::1])"
+        : "";
       return reportInvalid([
-        `framework.ai.provider "${provider}" has no Step 3 adapter (supported: ${SUPPORTED_PROVIDERS.join(", ")})`,
+        `cannot enable framework.ai: missing ${missing.join(", ")}${keylessHint}`,
       ]);
+    }
+    if (!supportedProvider(provider)) {
+      return reportInvalid([unsupportedProviderMessage(provider)]);
     }
     const baseUrl = ai.base_url;
     if (baseUrl !== undefined) {
@@ -378,8 +489,9 @@ export function cmdConfigure(args: string[]): number {
 
   let credentialChange: { key: string; ref: string } | undefined;
   const ref = stringField(ai, "api_key_secret");
-  const ensureCredential = opts.enable || opts.apiKeySecret !== undefined
-    || opts.credential !== undefined;
+  const ensureCredential = Boolean(ref) && (
+    opts.enable || opts.apiKeySecret !== undefined
+    || opts.credential !== undefined || opts.preset !== undefined);
   if (ensureCredential) {
     if (!ref || !SECRET_REF_PATTERN.test(ref)) {
       return reportInvalid(["--credential requires a configured api_key_secret reference"]);
@@ -438,6 +550,9 @@ export function cmdConfigure(args: string[]): number {
   if (!pv.valid) return reportInvalid(pv.errors);
   const byok = validateByokSecret(next);
   if (byok.length > 0) return reportInvalid(byok);
+  const authProblems = validateAiProviderAuth(next)
+    .filter((problem) => !problem.includes("does not reference credentials"));
+  if (authProblems.length > 0) return reportInvalid(authProblems);
 
   // Apply only the touched fields to the parsed document so comments
   // and unrelated profile formatting survive the edit.
@@ -462,6 +577,9 @@ export function cmdConfigure(args: string[]): number {
   if (!writtenValidation.valid) return reportInvalid(writtenValidation.errors);
   const writtenByok = validateByokSecret(reparsed);
   if (writtenByok.length > 0) return reportInvalid(writtenByok);
+  const writtenAuth = validateAiProviderAuth(reparsed)
+    .filter((problem) => !problem.includes("does not reference credentials"));
+  if (writtenAuth.length > 0) return reportInvalid(writtenAuth);
   writeFileSync(profilePath, serialized);
 
   console.log(

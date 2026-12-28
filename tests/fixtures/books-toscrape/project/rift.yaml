@@ -1,0 +1,40 @@
+schemaVersion: "0.1"
+project:
+  name: books-toscrape
+  description: "Read-only RIFT project for the hosted Books to Scrape catalog"
+framework:
+  version: "0.1.0"
+  ai:
+    enabled: false
+runners:
+  - web
+lifecycle:
+  passesToTested: 1
+  passesToStable: 2
+  agingDays: 14
+regression:
+  llm: false
+  failOnUnknown: true
+evolution:
+  autoPromote: false
+  requireIndependentVerification: true
+  preserveStableVersions: true
+environments:
+  local:
+    baseUrl: https://books.toscrape.com/
+    exploration:
+      allowed: true
+      policy:
+        deny_terms:
+          - "Add to basket"
+          - "Checkout"
+        write_terms:
+          - "Add to basket"
+        read_terms:
+          - "A Light in the Attic"
+          - "A Light in the ..."
+        read_roles:
+          - "link"
+        read_paths:
+          - "/"
+          - "/catalogue/a-light-in-the-attic_1000/index.html"

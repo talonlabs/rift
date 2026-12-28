@@ -6,6 +6,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { stringify as stringifyYaml } from "yaml";
 import { checkExploreVerifyPrecheck } from "@rift/explorer";
+import { validate } from "@rift/schema";
 import {
   installedAssertionHashes, loadConfirmationRecord,
 } from "./explore.js";
@@ -30,6 +31,17 @@ export async function cmdVerify(args: string[]): Promise<number> {
     return 1;
   }
   const candidate: Candidate = loaded.data;
+  // Recipe schema (including step_key pattern) must hold before any
+  // gate runs. A schema-invalid candidate is not a verification
+  // attempt: catching it here keeps promote from being the first
+  // place an uppercase or otherwise illegal step_key surfaces.
+  const recipeSchema = validate("recipe", candidate.recipe);
+  if (!recipeSchema.valid) {
+    console.error(
+      `✗ verify blocked: candidate ${candidate.id} recipe fails recipe `
+      + `schema (${recipeSchema.errors.join("; ")})`);
+    return 1;
+  }
   // RFC-0002 §7.2 verify precheck: explore candidates must be
   // human-confirmed, hash-intact, and carry a matching Confirmation
   // Record before any gate runs. A blocked precheck is not a

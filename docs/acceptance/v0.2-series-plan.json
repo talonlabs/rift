@@ -1,0 +1,56 @@
+{
+  "schemaVersion": "0.2",
+  "seriesId": "v0.2-real-web",
+  "status": "PENDING_LIVE_RUN",
+  "registeredAt": "2026-12-28T00:00:00Z",
+  "totalTokenCap": 450000,
+  "notes": "Pre-registered before any v0.2 live real-model trial. Fixture-mode CI uses a scripted fake provider and is not live evidence.",
+  "families": {
+    "decoy-v2": {
+      "trials": 5,
+      "tokenCapPerAttempt": 30000,
+      "stepCapPerAttempt": 20,
+      "shuffle": ["first", "middle", "last", "first", "last"]
+    },
+    "legacy-decoy": {
+      "trials": 3,
+      "tokenCapPerAttempt": 30000,
+      "stepCapPerAttempt": 20,
+      "reportedSeparately": true
+    },
+    "saucedemo": {
+      "trials": 3,
+      "tokenCapPerAttempt": 25000,
+      "stepCapPerAttempt": 20,
+      "readOnly": true
+    },
+    "public-catalog": {
+      "trials": 1,
+      "tokenCapPerAttempt": 25000,
+      "stepCapPerAttempt": 20,
+      "readOnly": true,
+      "realUrl": "https://books.toscrape.com/"
+    },
+    "second-model": {
+      "trials": 2,
+      "decoyTrials": 1,
+      "sauceDemoTrials": 1
+    }
+  },
+  "trials": [
+    { "id": "decoy-v2-1", "family": "decoy-v2", "variant": "first", "tokenCap": 30000, "stepCap": 20, "modelSlot": "primary" },
+    { "id": "decoy-v2-2", "family": "decoy-v2", "variant": "middle", "tokenCap": 30000, "stepCap": 20, "modelSlot": "primary", "fixtureScript": "fail" },
+    { "id": "decoy-v2-3", "family": "decoy-v2", "variant": "last", "tokenCap": 30000, "stepCap": 20, "modelSlot": "primary" },
+    { "id": "decoy-v2-4", "family": "decoy-v2", "variant": "first", "tokenCap": 30000, "stepCap": 20, "modelSlot": "primary" },
+    { "id": "decoy-v2-5", "family": "decoy-v2", "variant": "last", "tokenCap": 30000, "stepCap": 20, "modelSlot": "primary" },
+    { "id": "legacy-decoy-1", "family": "legacy-decoy", "tokenCap": 30000, "stepCap": 20, "modelSlot": "primary" },
+    { "id": "legacy-decoy-2", "family": "legacy-decoy", "tokenCap": 30000, "stepCap": 20, "modelSlot": "primary" },
+    { "id": "legacy-decoy-3", "family": "legacy-decoy", "tokenCap": 30000, "stepCap": 20, "modelSlot": "primary" },
+    { "id": "saucedemo-1", "family": "saucedemo", "tokenCap": 25000, "stepCap": 20, "modelSlot": "primary", "readOnly": true },
+    { "id": "saucedemo-2", "family": "saucedemo", "tokenCap": 25000, "stepCap": 20, "modelSlot": "primary", "readOnly": true, "fixtureScript": "recover" },
+    { "id": "saucedemo-3", "family": "saucedemo", "tokenCap": 25000, "stepCap": 20, "modelSlot": "primary", "readOnly": true },
+    { "id": "public-catalog-1", "family": "public-catalog", "tokenCap": 25000, "stepCap": 20, "modelSlot": "primary", "readOnly": true },
+    { "id": "second-model-decoy-1", "family": "second-model", "scenario": "decoy-v2", "variant": "middle", "tokenCap": 30000, "stepCap": 20, "modelSlot": "secondary" },
+    { "id": "second-model-saucedemo-1", "family": "second-model", "scenario": "saucedemo", "tokenCap": 25000, "stepCap": 20, "modelSlot": "secondary", "readOnly": true }
+  ]
+}

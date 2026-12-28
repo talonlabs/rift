@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Public Catalog Fixture</title>
+<style>
+  body { font-family: sans-serif; margin: 2rem; }
+  article { margin: 0.75rem 0; }
+  [hidden] { display: none; }
+</style>
+</head>
+<body>
+<!-- Second public-app stand-in: ordinary catalog pages, no data-testid. -->
+<section id="page-list">
+  <h1>Catalog</h1>
+  <article>
+    <h2><a href="/book.html?id=light" class="book-link">A Light in the Attic</a></h2>
+    <p class="price_color">£51.77</p>
+  </article>
+  <article>
+    <h2><a href="/book.html?id=tshirt" class="book-link">Tipping the Velvet</a></h2>
+    <p class="price_color">£53.74</p>
+  </article>
+</section>
+
+<section id="page-detail" hidden>
+  <p><a href="/" id="back-catalog">Back to catalog</a></p>
+  <div class="product_main">
+    <h1 class="product_title" id="detail-title">A Light in the Attic</h1>
+    <p class="price_color" id="detail-price">£51.77</p>
+  </div>
+</section>
+
+<script src="/app.js"></script>
+</body>
+</html>

@@ -172,3 +172,75 @@ describe("rift configure (BYOK provider setup)", () => {
     expect(run(["validate", dir]).code).toBe(0);
   }, 30_000);
 });
+
+describe("extraction preflight (fake-tested, no provider)", () => {
+  function sauceProjectWithExtract(extractYaml: string): string {
+    const dir = join(mkdtempSync(join(tmpdir(), "rift-extract-preflight-")), "proj");
+    execFileSync("cp", ["-r", "examples/saucedemo/project", dir]);
+    writeFileSync(join(dir, "capabilities/product.view.yaml"),
+      readFileSync("examples/saucedemo/unguided/product.view.yaml"));
+    writeFileSync(join(dir, "scenarios/product.view_flow.yaml"), `id: product.view_flow
+name: View product
+capabilities: [identity.login, product.view]
+assertions: [identity.authenticated]
+assertion_specs:
+  product.viewed:
+    kind: business_state
+    expected:
+      entity: product
+      fields:
+        product_name: Sauce Labs Backpack
+        product_price: "$29.99"
+    evidence_required: [product_name, product_price]
+    extract:
+${extractYaml}
+`);
+    return dir;
+  }
+
+  it("validate accepts human-declared adapter_native CSS extraction", () => {
+    const dir = sauceProjectWithExtract(`      product_name:
+        strategy: adapter_native
+        value: ".inventory_details_name"
+      product_price:
+        strategy: adapter_native
+        value: ".inventory_details_price"`);
+    const v = run(["validate", dir]);
+    expect(v.code, v.out).toBe(0);
+  });
+
+  it("validate rejects unsupported web extraction before any run", () => {
+    const dir = sauceProjectWithExtract(`      product_name:
+        strategy: adapter_native
+        value: "//div[@class='inventory_details_name']"
+      product_price:
+        strategy: adapter_native
+        value: ".inventory_details_price"`);
+    const v = run(["validate", dir]);
+    expect(v.code).not.toBe(0);
+    expect(v.out).toContain("product_name");
+    expect(v.out).toContain("adapter_native");
+    expect(v.out).toMatch(/unsupported/i);
+  });
+
+  it("explore dry-run and execute reject unsupported extraction before a provider call", () => {
+    const dir = sauceProjectWithExtract(`      product_name:
+        strategy: adapter_native
+        value: "@e1"
+      product_price:
+        strategy: adapter_native
+        value: ".inventory_details_name, .inventory_details_price"`);
+    const dry = run(["explore", "product.view_flow", "--project", dir, "--unguided"]);
+    expect(dry.code).not.toBe(0);
+    expect(dry.out).toMatch(/unsupported/i);
+    expect(dry.out).toContain("product_name");
+    const executed = run(
+      ["explore", "product.view_flow", "--project", dir, "--unguided", "--execute"],
+      { RIFT_SECRET_STEP5_PROVIDER_KEY: undefined },
+    );
+    expect(executed.code).not.toBe(0);
+    expect(executed.out).toMatch(/unsupported/i);
+    expect(executed.out).toContain("provider not called");
+    expect(executed.out).not.toMatch(/API key|RIFT_SECRET_STEP5|framework\.ai/i);
+  });
+});
