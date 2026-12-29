@@ -5,7 +5,64 @@ All phases implement the frozen architecture baseline
 added; `explore` (LLM exploration) is explicitly post-RFC and requires a
 new RFC (§20.3).
 
-## Unreleased
+## 0.2.1 — 2026-12-29
+
+- **Compact node selection as the turn-1 primary proposer format** —
+  when observed nodes carry ids, the first-turn response requirements
+  now lead with compact node selection
+  `{"status":"action","gap":"<remainingGaps id>","node":"<observation node id>","kind":"click"|"fill"|...}`.
+  The verbose full `action` object remains a fallback when no observed
+  node id applies. Duplicate `(role, name)` pages explicitly reinforce
+  compact `node` selection on turn 1. Full `action` proposals and
+  fail-closed validation stay accepted. Hidden planned writes,
+  extraction selectors, runtime refs, `L-DENY`, hash-bound human
+  confirmation, G1–G6, and zero-LLM regression/verify stay unchanged.
+
+- **Executed-action trace diagnostics for click actuation** —
+  executed exploration trace events now record redacted `urlBefore`
+  and `urlAfter` plus the internal `matchedRef`. Those diagnostics
+  stay in the trace artifact and never enter proposer observations
+  or prompts. URL credentials remain redacted.
+
+- **Proposal normalization and compact invalid-proposal repair** —
+  live models sometimes omit `status` or nest an observation-local
+  node id under `action.action.node`, `action.action.observedNode`,
+  `action.observedNode`, or `step.observedNode`. Before validation,
+  a missing `status` defaults to `action` when the object clearly
+  proposes an action, and a nested node id is lifted to compact
+  top-level `node` only when that id exists in the current
+  observation. The compact `observedNode` path then wins over bare
+  `(role, name)` locators. Unknown or stale nested ids fail closed
+  and never fall back to locators. The invalid-proposal repair
+  instruction now steers the model back to
+  `{status: 'action', gap, node, kind}` instead of the verbose full
+  `action` object. Ambiguous locators still never click the first
+  match. Hidden planned writes, extraction selectors, runtime refs,
+  `L-DENY`, hash-bound human confirmation, G1–G6, and zero-LLM
+  regression/verify stay unchanged.
+
+- **HTTP 429 `Retry-After` and bounded rate-limit backoff** —
+  OpenAI-compatible provider calls now parse `Retry-After` as integer
+  seconds or an HTTP-date. Rate-limit retries use a longer bounded
+  schedule (2s, 5s, 10s, 20s; up to 4 retries) and never sleep past
+  the remaining wall-clock or token budget. Non-429 retries stay on
+  the previous fast bounded schedule. Each retry records attempt
+  index, status/code, and wait ms in the exploration trace without
+  logging API keys or secret headers.
+
+- **Duplicate `(role, name)` markers in compact exploration
+  observations** —
+  when two or more observed interactive nodes share a
+  case/whitespace-normalized role and accessible name, the compact
+  proposer snapshot annotates those nodes with
+  `duplicateRoleNameCount`. Unique nodes stay unannotated. The
+  proposer prompt instructs the model to disambiguate a marked node
+  on the first attempt (`observedNode` selection or a distinguishing
+  discriminator/description/context) instead of emitting a bare
+  `(role, name)` target. `AMBIGUOUS` still never clicks the first
+  match. Hidden planned writes, extraction selectors, runtime refs,
+  `L-DENY`, hash-bound human confirmation, G1–G6, and zero-LLM
+  regression/verify stay unchanged.
 
 - **Page-level consecutive no-op cap for non-fill exploration
   interactions** —

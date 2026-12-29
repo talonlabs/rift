@@ -288,7 +288,7 @@ describe("unguided proposer prompt isolation", () => {
     expect(events).toHaveLength(1);
     expect(result.cost.tokens).toBe(60);
     expect(nextUserContents[0]).toContain("proposalInvalid");
-    expect(nextUserContents[0]).toContain("never omit status, action or a required fill input");
+    expect(nextUserContents[0]).toContain("{status: 'action', gap, node, kind}");
     expect(nextUserContents[0]).not.toContain("申请退款");
     expect(nextUserContents[0]).not.toContain("order-detail");
     expect(nextUserContents[0]).not.toContain("order-actions");

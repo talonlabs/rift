@@ -24,6 +24,19 @@ keeps actionable nodes and their surrounding item context first.
 Truncation is recorded on the observation and in the exploration
 trace.
 
+Interactive nodes that share a normalized `(role, accessible name)`
+are annotated with `duplicateRoleNameCount`. Unique nodes stay
+unannotated. When observed nodes carry ids, the first-turn proposer
+requirements lead with compact node selection
+`{"status":"action","gap":"<remainingGaps id>","node":"<observation node id>","kind":"click"|"fill"|...}`.
+The verbose full `action` object is a fallback when no observed node
+id applies. Duplicate `(role, name)` pages explicitly reinforce
+compact `node` selection on the first attempt instead of emitting a
+bare `(role, name)` target. Ambiguous locators still fail closed and
+never click the first match. Executed-action traces record redacted
+pre/post URLs and the internal matched ref for diagnostics; those
+runtime refs never enter proposer observations or prompts.
+
 ## Assertion-based completion
 
 When the scenario declares extractable business assertions, the

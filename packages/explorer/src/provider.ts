@@ -8,7 +8,7 @@
 import { randomUUID } from "node:crypto";
 import type {
   LlmProvider, ProviderErrorKind, ProviderRequest, ProviderResponse,
-  ProviderUsage,
+  ProviderRetryInfo, ProviderUsage,
 } from "./index.js";
 import { estimateInputTokens } from "./budget.js";
 
@@ -31,6 +31,8 @@ export class ProviderError extends Error {
   readonly capabilityRejected?: boolean;
   /** HTTP 400/422 after reasoning_effort was sent. */
   readonly reasoningEffortRejected?: boolean;
+  /** Parsed HTTP Retry-After delay for a 429 response, in milliseconds. */
+  readonly retryAfterMs?: number;
   constructor(
     kind: ProviderErrorKind,
     message: string,
@@ -42,6 +44,7 @@ export class ProviderError extends Error {
         | "reasoning_truncated";
       capabilityRejected?: boolean;
       reasoningEffortRejected?: boolean;
+      retryAfterMs?: number;
     } = {},
   ) {
     super(message);
@@ -53,6 +56,7 @@ export class ProviderError extends Error {
     if (options.contentFailure) this.contentFailure = options.contentFailure;
     if (options.capabilityRejected) this.capabilityRejected = true;
     if (options.reasoningEffortRejected) this.reasoningEffortRejected = true;
+    if (options.retryAfterMs !== undefined) this.retryAfterMs = options.retryAfterMs;
   }
   get retryable(): boolean {
     return this.kind === "RATE_LIMIT" || this.kind === "TIMEOUT"
@@ -96,6 +100,8 @@ export interface OpenAiCompatibleProviderOptions {
   reasoningEffort?: string;
   fetchImpl?: typeof fetch;
   sleep?: (ms: number) => Promise<void>;
+  /** Clock used to interpret Retry-After HTTP-dates. Defaults to Date.now. */
+  now?: () => number;
   /** Environment used for RIFT_PROVIDER_* overrides. Defaults to process.env. */
   env?: Record<string, string | undefined>;
 }
@@ -209,6 +215,54 @@ function errorKindForStatus(status: number): ProviderErrorKind {
   if (status === 408) return "TIMEOUT";
   if (status >= 500) return "UNAVAILABLE";
   return "INVALID_RESPONSE";
+}
+
+/** Parse Retry-After as delta-seconds or an HTTP-date. Invalid values
+ *  are ignored so the default bounded schedule still applies. */
+export function parseRetryAfterMs(
+  header: string | null | undefined,
+  nowMs: number,
+): number | undefined {
+  if (!header) return undefined;
+  const trimmed = header.trim();
+  if (!trimmed) return undefined;
+  if (/^\d+$/.test(trimmed)) return Number(trimmed) * 1_000;
+  const dateMs = Date.parse(trimmed);
+  if (Number.isNaN(dateMs)) return undefined;
+  return Math.max(0, dateMs - nowMs);
+}
+
+const RATE_LIMIT_BACKOFF_MS = [2_000, 5_000, 10_000, 20_000] as const;
+const DEFAULT_RATE_LIMIT_RETRIES = 4;
+
+function retryWaitMs(err: ProviderError, attempt: number): number {
+  if (err.kind === "RATE_LIMIT") {
+    if (err.retryAfterMs !== undefined) return err.retryAfterMs;
+    return RATE_LIMIT_BACKOFF_MS[
+      Math.min(attempt, RATE_LIMIT_BACKOFF_MS.length - 1)
+    ] ?? 20_000;
+  }
+  return Math.min(2_000, 250 * 2 ** attempt);
+}
+
+function copyProviderError(
+  err: ProviderError,
+  extras: {
+    usage?: ProviderUsage;
+    retryStopReason?: "budget_exhausted";
+  } = {},
+): ProviderError {
+  return new ProviderError(err.kind, err.message, {
+    ...(err.status !== undefined ? { status: err.status } : {}),
+    ...(extras.usage ?? err.usage ? { usage: extras.usage ?? err.usage } : {}),
+    ...(extras.retryStopReason ?? err.retryStopReason
+      ? { retryStopReason: extras.retryStopReason ?? err.retryStopReason }
+      : {}),
+    ...(err.contentFailure ? { contentFailure: err.contentFailure } : {}),
+    ...(err.capabilityRejected ? { capabilityRejected: true } : {}),
+    ...(err.reasoningEffortRejected ? { reasoningEffortRejected: true } : {}),
+    ...(err.retryAfterMs !== undefined ? { retryAfterMs: err.retryAfterMs } : {}),
+  });
 }
 
 /** Step 3 adapters that `rift configure` and exploration accept. */
@@ -380,11 +434,13 @@ export class OpenAiCompatibleProvider implements LlmProvider {
   readonly #apiKey: string;
   private readonly baseUrl: string;
   private readonly maxRetries: number;
+  private readonly rateLimitMaxRetries: number;
   private readonly sessionId: string;
   private readonly userAgent: string;
   private readonly sendOpenCodeSession: boolean;
   private readonly fetchImpl: typeof fetch;
   private readonly sleep: (ms: number) => Promise<void>;
+  private readonly now: () => number;
   // ECMAScript private: env may contain BYOK secret values and must
   // never serialize into logs, traces, or JSON.stringify(provider).
   readonly #env: Record<string, string | undefined>;
@@ -428,9 +484,13 @@ export class OpenAiCompatibleProvider implements LlmProvider {
     this.sendOpenCodeSession = host === "opencode.ai"
       || host.endsWith(".opencode.ai");
     this.maxRetries = options.maxRetries ?? 2;
+    // Explicit maxRetries still caps 429 retries so tests and callers
+    // can disable or shorten them. The default 429 budget is longer.
+    this.rateLimitMaxRetries = options.maxRetries ?? DEFAULT_RATE_LIMIT_RETRIES;
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.sleep = options.sleep
       ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+    this.now = options.now ?? Date.now;
     this.#env = options.env ?? process.env;
     this.structuredOutputMode = readCachedStructuredOutputMode(
       this.baseUrl, this.modelId) ?? "json_schema";
@@ -593,7 +653,9 @@ export class OpenAiCompatibleProvider implements LlmProvider {
     request: ProviderRequest,
   ): Promise<ProviderResponse> {
     let lastError: ProviderError | undefined;
-    for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
+    let remainingWallClockMs = request.remainingWallClockMs;
+    const maxAttempts = Math.max(this.maxRetries, this.rateLimitMaxRetries) + 1;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
       try {
         const response = await this.completeOnce(request);
         request.onAttempt?.({
@@ -613,18 +675,12 @@ export class OpenAiCompatibleProvider implements LlmProvider {
         // Errors already carrying usage (provider-reported, or an
         // estimate attached by completeOnce) are never re-estimated
         // or double-counted. Output tokens are never invented.
-        const err = raw.usage ? raw : new ProviderError(raw.kind, raw.message, {
-          ...(raw.status !== undefined ? { status: raw.status } : {}),
+        const err = raw.usage ? raw : copyProviderError(raw, {
           usage: {
             inputTokens: estimateInputTokens(request.system, request.messages),
             outputTokens: 0,
             estimated: true,
           },
-          ...(raw.retryStopReason ? { retryStopReason: raw.retryStopReason } : {}),
-          ...(raw.contentFailure ? { contentFailure: raw.contentFailure } : {}),
-          ...(raw.capabilityRejected ? { capabilityRejected: true } : {}),
-          ...(raw.reasoningEffortRejected
-            ? { reasoningEffortRejected: true } : {}),
         });
         lastError = err;
         const mayRetry = request.onAttempt?.({
@@ -638,23 +694,35 @@ export class OpenAiCompatibleProvider implements LlmProvider {
         // budget exhaustion instead of a generic provider failure;
         // usage was already reported via onAttempt exactly once.
         if (mayRetry === false) {
-          throw new ProviderError(err.kind, err.message, {
-            ...(err.status !== undefined ? { status: err.status } : {}),
-            ...(err.usage ? { usage: err.usage } : {}),
-            retryStopReason: "budget_exhausted",
-            ...(err.contentFailure ? { contentFailure: err.contentFailure } : {}),
-            ...(err.capabilityRejected ? { capabilityRejected: true } : {}),
-            ...(err.reasoningEffortRejected
-              ? { reasoningEffortRejected: true } : {}),
-          });
+          throw copyProviderError(err, { retryStopReason: "budget_exhausted" });
         }
         // AUTH is never retryable. Content and capability failures
         // are handled by the outer complete() loop, not here.
         if (err.kind === "AUTH" || err.status === 401 || err.status === 403) {
           throw err;
         }
-        if (!err.retryable || attempt === this.maxRetries) throw err;
-        await this.sleep(Math.min(2_000, 250 * 2 ** attempt));
+        const retryLimit = err.kind === "RATE_LIMIT"
+          ? this.rateLimitMaxRetries
+          : this.maxRetries;
+        if (!err.retryable || attempt === retryLimit) throw err;
+        const waitMs = retryWaitMs(err, attempt);
+        // Never sleep past the remaining wall-clock budget. Stop
+        // retrying cleanly instead of overrunning the exploration.
+        if (remainingWallClockMs !== undefined && waitMs > remainingWallClockMs) {
+          throw err;
+        }
+        const retryInfo: ProviderRetryInfo = {
+          attempt: attempt + 1,
+          ...(err.status !== undefined ? { status: err.status } : {}),
+          code: err.kind,
+          waitMs,
+        };
+        request.onRetry?.(retryInfo);
+        await this.sleep(waitMs);
+        if (remainingWallClockMs !== undefined) {
+          remainingWallClockMs = Math.max(0, remainingWallClockMs - waitMs);
+          if (remainingWallClockMs <= 0) throw err;
+        }
       }
     }
     throw lastError ?? new ProviderError("UNAVAILABLE", "provider call failed");
@@ -783,6 +851,9 @@ export class OpenAiCompatibleProvider implements LlmProvider {
           && this.structuredOutputMode !== "prompt"
           && kind !== "AUTH"
           && !reasoningEffortRejected;
+        const retryAfterMs = response.status === 429
+          ? parseRetryAfterMs(response.headers.get("retry-after"), this.now())
+          : undefined;
         throw new ProviderError(kind, `provider error (${kind}): ${detail}`,
           {
             status: response.status,
@@ -790,6 +861,7 @@ export class OpenAiCompatibleProvider implements LlmProvider {
             ...(capabilityRejected ? { capabilityRejected: true } : {}),
             ...(reasoningEffortRejected
               ? { reasoningEffortRejected: true } : {}),
+            ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
           });
       }
       const choice = body?.choices?.[0];

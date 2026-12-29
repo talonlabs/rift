@@ -188,6 +188,11 @@ export class ExplorationBudget {
     return Math.max(0, this.limits.tokens - this.tokens);
   }
 
+  /** Milliseconds still available in the wall-clock budget. */
+  remainingWallClockMs(): number {
+    return Math.max(0, this.limits.wallClockMs - this.cost().wallClockMs);
+  }
+
   /** Record one provider HTTP attempt, success or failure. Every
    *  attempt counts, including internal retries (PR #10): cost
    *  accounting includes failures (RFC §6.2). Usage is recorded when

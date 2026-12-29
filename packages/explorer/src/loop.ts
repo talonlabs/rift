@@ -215,6 +215,126 @@ function isCompactAction(raw: Record<string, unknown>): boolean {
     && raw.action === undefined;
 }
 
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined;
+}
+
+function readNonEmptyString(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function observationHasNodeId(
+  observation: Observation, nodeId: string,
+): boolean {
+  return flattenObservation(observation.snapshot).some((node) => node.id === nodeId);
+}
+
+/** Nested observation-local ids live models emit instead of compact
+ *  top-level `node`. Top-level `node` is handled by the compact path. */
+function nestedObservationNodeId(raw: Record<string, unknown>): string | undefined {
+  const action = asRecord(raw.action);
+  const inner = action ? asRecord(action.action) : undefined;
+  const step = asRecord(raw.step);
+  return (inner ? readNonEmptyString(inner.node) : undefined)
+    ?? (inner ? readNonEmptyString(inner.observedNode) : undefined)
+    ?? (action ? readNonEmptyString(action.observedNode) : undefined)
+    ?? (action ? readNonEmptyString(action.node) : undefined)
+    ?? (step ? readNonEmptyString(step.observedNode) : undefined)
+    ?? (step ? readNonEmptyString(step.node) : undefined)
+    ?? readNonEmptyString(raw.observedNode);
+}
+
+function nestedActionKind(raw: Record<string, unknown>): string | undefined {
+  const action = asRecord(raw.action);
+  const inner = action ? asRecord(action.action) : undefined;
+  return readNonEmptyString(raw.kind)
+    ?? (inner ? readNonEmptyString(inner.kind) : undefined)
+    ?? (action ? readNonEmptyString(action.kind) : undefined);
+}
+
+function nestedInputRef(raw: Record<string, unknown>): string | undefined {
+  const action = asRecord(raw.action);
+  const input = action ? asRecord(action.input) : undefined;
+  return readNonEmptyString(raw.inputRef)
+    ?? (input ? readNonEmptyString(input.valueRef) : undefined)
+    ?? (action ? readNonEmptyString(action.inputRef) : undefined);
+}
+
+function nestedPath(raw: Record<string, unknown>): string | undefined {
+  const action = asRecord(raw.action);
+  const inner = action ? asRecord(action.action) : undefined;
+  return readNonEmptyString(raw.path)
+    ?? (inner ? readNonEmptyString(inner.path) : undefined)
+    ?? (action ? readNonEmptyString(action.path) : undefined);
+}
+
+function nestedKey(raw: Record<string, unknown>): string | undefined {
+  const action = asRecord(raw.action);
+  const inner = action ? asRecord(action.action) : undefined;
+  return readNonEmptyString(raw.key)
+    ?? (inner ? readNonEmptyString(inner.key) : undefined)
+    ?? (action ? readNonEmptyString(action.key) : undefined);
+}
+
+function looksLikeActionProposal(raw: Record<string, unknown>): boolean {
+  return Boolean(
+    readNonEmptyString(raw.node)
+    || readNonEmptyString(raw.kind)
+    || readNonEmptyString(raw.observedNode)
+    || asRecord(raw.action)
+    || nestedObservationNodeId(raw),
+  );
+}
+
+/**
+ * Repair live-model proposal shapes before schema validation.
+ * Missing `status` defaults to `action` when the object clearly
+ * proposes an action. Nested observation-local node ids are lifted
+ * to compact top-level `node` only when that id exists in the current
+ * observation, so `observedNode` wins over bare (role, name) locators.
+ * Unknown or stale nested ids fail closed and never fall back to
+ * locators.
+ */
+export function normalizeExplorationProposal(
+  raw: unknown,
+  observation: Observation,
+): unknown {
+  const record = asRecord(raw);
+  if (!record) return raw;
+  const next: Record<string, unknown> = { ...record };
+  if (next.status === undefined || next.status === null || next.status === "") {
+    if (looksLikeActionProposal(next)) next.status = "action";
+  }
+  if (next.status !== "action") return next;
+  if (readNonEmptyString(next.node)) return next;
+  const nestedId = nestedObservationNodeId(next);
+  if (!nestedId) return next;
+  if (!observationHasNodeId(observation, nestedId)) {
+    throw new Error(
+      `stale or unknown observation node id "${nestedId}"; `
+      + "select a node from the current observation");
+  }
+  const kind = nestedActionKind(next);
+  const inputRef = nestedInputRef(next);
+  const path = nestedPath(next);
+  const key = nestedKey(next);
+  return {
+    status: "action",
+    ...(next.gap !== undefined ? { gap: next.gap } : {}),
+    ...(next.gapCompleted !== undefined ? { gapCompleted: next.gapCompleted } : {}),
+    ...(next.reason !== undefined ? { reason: next.reason } : {}),
+    node: nestedId,
+    ...(kind ? { kind } : {}),
+    ...(inputRef ? { inputRef } : {}),
+    ...(path ? { path } : {}),
+    ...(key ? { key } : {}),
+  };
+}
+
 /**
  * Compact proposals skip full schema type checks, and json_object /
  * prompt-only fallbacks do not enforce field types. Live models
@@ -511,9 +631,38 @@ const SYSTEM_PROMPT = [
   "the same rejected action on the same page.",
 ].join(" ");
 
+/** Appended only when the current observation marks duplicate
+ *  (role, name) nodes, so unique-page token budgets stay unchanged. */
+const DUPLICATE_ROLE_NAME_GUIDANCE = [
+  "When a node is marked duplicateRoleNameCount, do not emit a bare",
+  "(role, name) target; disambiguate on the first attempt via compact",
+  "node selection or observedNode selection. A distinguishing",
+  "discriminator, description, or context is only a fallback when no",
+  "observed node id applies.",
+].join(" ");
+
+function observationHasDuplicateRoleNames(nodes: SemanticNode[]): boolean {
+  return flattenObservation(nodes).some((node) =>
+    (node.duplicateRoleNameCount ?? 0) >= 2);
+}
+
+function proposerSystemPrompt(observation: Observation): string {
+  return observationHasDuplicateRoleNames(observation.snapshot)
+    ? `${SYSTEM_PROMPT} ${DUPLICATE_ROLE_NAME_GUIDANCE}`
+    : SYSTEM_PROMPT;
+}
+
 const ACTION_RESPONSE_REQUIREMENTS = [
-  "Every status=action response MUST be one JSON object with:",
-  "(1) top-level gap set to the remainingGaps id;",
+  "Every status=action response MUST be one JSON object.",
+  "When observed nodes carry ids, the primary default format is compact",
+  "node selection:",
+  '{"status":"action","gap":"<remainingGaps id>","node":"<observation node id>","kind":"click"|"fill"|...}.',
+  "For fill actions also include \"inputRef\":\"<ref from availableInputRefs>\".",
+  "When duplicateRoleNameCount >= 2, compact node selection is required",
+  "on the first attempt; never emit a bare (role, name) target.",
+  "Reserve the verbose full action object only as a fallback when no",
+  "observed node id applies (for example untargeted navigation or press).",
+  "Fallback verbose format: (1) top-level gap set to the remainingGaps id;",
   "(2) top-level step object { stepKey: non-empty stable unique step",
   "identifier inside step (never top-level), assertionContracts:",
   "non-empty array of assertion contract ids from",
@@ -1132,16 +1281,12 @@ export async function runExploration(
             error: pendingInvalidProposal,
             requirement:
               "Previous response was invalid. Respond with one JSON "
-              + "object matching the schema: include top-level status "
-              + "('action' | 'done' | 'blocked'); for status=action "
-              + "include top-level gap, gapCompleted, step {stepKey, "
-              + "assertionContracts} and action {intent, "
-              + "action:{kind}, target:{scope?, semantic:{role, "
-              + "accessible_name?, purpose}, locatorCandidates:[...]}, "
-              + "expectedSideEffect}. For fill actions include top-level "
-              + "action.input {valueRef:\"<ref from availableInputRefs>\"} "
-              + "as a sibling of action.action (never inside action.action; "
-              + "never omit status, action or a required fill input).",
+              + "object in the compact shape {status: 'action', gap, "
+              + "node, kind} using a current observation node id. For "
+              + "fill actions also include inputRef from "
+              + "availableInputRefs. Use status 'done' or 'blocked' "
+              + "when the gap is finished or cannot proceed. Never omit "
+              + "status.",
           },
         }
       : {}),
@@ -1354,7 +1499,8 @@ export async function runExploration(
       // BEFORE spending. The estimate is approximate (tokenizers
       // differ); actual usage accounting after the call stays truth.
       // Output allowance deducts the input reserve.
-      const estimatedInput = estimateInputTokens(SYSTEM_PROMPT, messages);
+      const systemPrompt = proposerSystemPrompt(observation);
+      const estimatedInput = estimateInputTokens(systemPrompt, messages);
       const outputAllowance = budget.remainingTokens() - estimatedInput;
       if (outputAllowance <= 0) {
         return finish(
@@ -1366,7 +1512,7 @@ export async function runExploration(
       try {
         budget.assertWithinBudget();
         const response = await options.provider.complete({
-          system: SYSTEM_PROMPT,
+          system: systemPrompt,
           messages,
           responseSchema: PROPOSAL_SCHEMA,
           // Hard limit: output capped by remaining budget minus the
@@ -1378,12 +1524,21 @@ export async function runExploration(
           maxTokens: Math.min(
             options.maxTokensPerCall ?? 8_192, outputAllowance),
           remainingTokens: budget.remainingTokens(),
+          remainingWallClockMs: budget.remainingWallClockMs(),
           timeoutMs: options.providerTimeoutMs ?? 60_000,
           onAttempt: (info) => {
             attemptsReported += 1;
             budget.recordProviderCall(info.usage, info.failed);
             // Retry gate: exhausted budget forbids internal retries.
             return budget.canContinue();
+          },
+          onRetry: (info) => {
+            options.recordTraceEvent?.("provider_retry", {
+              attempt: info.attempt,
+              ...(info.status !== undefined ? { status: info.status } : {}),
+              code: info.code,
+              waitMs: info.waitMs,
+            });
           },
         });
         // Providers that report attempts are already accounted; only
@@ -1418,7 +1573,8 @@ export async function runExploration(
       // the provider call) before the exploration fails.
       messages.push({ role: "assistant", content: responseContent });
       try {
-        proposal = validateProposal(structured);
+        proposal = validateProposal(
+          normalizeExplorationProposal(structured, observation));
       } catch (e) {
         const message = (e as Error).message;
         // Diagnostics only: keep a capped, URL-redacted preview of

@@ -153,15 +153,15 @@ real environments.
 ```bash
 pnpm pack:cli
 ls apps/cli/dist/talonlabs-rift-*.tgz
-npm install --global apps/cli/dist/talonlabs-rift-0.2.0.tgz
+npm install --global apps/cli/dist/talonlabs-rift-0.2.1.tgz
 cd /tmp && rift demo
 ```
 
 The tarball bundles the CLI (zero runtime dependencies), `templates/default`,
 `templates/web`, the demo-shop assets, the Step 5 refund overlay and the
-fake agent-browser fixture. This checkout packs `0.2.0`, which is not
-published. The registry version previously recorded is `@talonlabs/rift@0.1.0`.
-`npx @talonlabs/rift demo` installs the registry release, not this cut. The CI workflow runs
+fake agent-browser fixture. This checkout packs `0.2.1`, the version
+published on npm as `@talonlabs/rift@0.2.1`.
+`npx @talonlabs/rift demo` installs the registry release. The CI workflow runs
 the same tarball install + `rift doctor` + `rift demo` + evidence checks in a
 fresh directory so template/asset packaging cannot silently break.
 

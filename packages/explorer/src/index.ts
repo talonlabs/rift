@@ -75,6 +75,10 @@ export interface SemanticNode {
   role: string;
   accessibleName?: string;
   container?: string;
+  /** Present only when two or more observed interactive nodes share
+   *  the same normalized (role, accessible name). Unique nodes omit
+   *  this field so the compact observation stays token-tight. */
+  duplicateRoleNameCount?: number;
   children?: SemanticNode[];
 }
 
@@ -154,7 +158,7 @@ export interface ExplorationTrace {
   events: Array<{
     at: string;
     type: "action" | "policy_decision" | "observation" | "pause" | "deny"
-      | "proposal_invalid" | "recovery";
+      | "proposal_invalid" | "recovery" | "provider_retry";
     detail: Record<string, unknown>;
   }>;
 }
@@ -310,6 +314,14 @@ export interface ProviderAttemptInfo {
   failed: boolean;
   usage?: ProviderUsage;
 }
+/** Safe retry diagnostics: never includes headers, keys, or bodies. */
+export interface ProviderRetryInfo {
+  /** 1-based HTTP attempt that just failed and will be retried. */
+  attempt: number;
+  status?: number;
+  code: ProviderErrorKind;
+  waitMs: number;
+}
 export interface ProviderRequest {
   system: string;
   messages: Array<{ role: "user" | "assistant"; content: string }>;
@@ -320,6 +332,9 @@ export interface ProviderRequest {
   /** Tokens still available in the exploration budget. Truncation
    *  retries may raise maxTokens only up to this remaining budget. */
   remainingTokens?: number;
+  /** Remaining exploration wall-clock budget. Retry sleeps must not
+   *  exceed this value; the provider stops retrying instead. */
+  remainingWallClockMs?: number;
   /** Called once per HTTP attempt, including internal retries, so
    *  budget accounting counts every attempt (PR #10). Providers that
    *  do not report attempts are accounted once by the caller.
@@ -329,6 +344,9 @@ export interface ProviderRequest {
    *  (ProviderError.retryStopReason = "budget_exhausted") so callers
    *  do not misclassify it as a generic failure (PR #10). */
   onAttempt?: (info: ProviderAttemptInfo) => boolean | void;
+  /** Called immediately before a bounded retry sleep. Detail is
+   *  limited to attempt index, status/code, and wait ms. */
+  onRetry?: (info: ProviderRetryInfo) => void;
 }
 export interface ProviderUsage {
   inputTokens: number;

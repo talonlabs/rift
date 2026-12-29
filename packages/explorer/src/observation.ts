@@ -3,8 +3,9 @@
  *
  * Large pages are capped before they enter the proposer prompt.
  * Actionable nodes and their surrounding item context are kept first.
- * Truncation is recorded on the observation and in the trace; runtime
- * browser refs never appear here.
+ * Repeated interactive (role, accessible name) pairs are annotated
+ * with duplicateRoleNameCount. Truncation is recorded on the
+ * observation and in the trace; runtime browser refs never appear here.
  */
 import type { Observation, SemanticNode } from "./index.js";
 
@@ -58,6 +59,70 @@ function snapshotChars(nodes: SemanticNode[]): number {
 
 function isActionable(node: SemanticNode): boolean {
   return ACTIONABLE_OBSERVATION_ROLES.has(node.role.toLowerCase());
+}
+
+/** Case/whitespace fold used when grouping observed (role, name)
+ *  pairs. Role matching is already case-insensitive; collapsing
+ *  whitespace keeps "Save  item" and "save item" in the same
+ *  ambiguity group the proposer must disambiguate. */
+export function normalizeObservedRoleName(
+  role: string, accessibleName: string,
+): string {
+  const fold = (value: string): string =>
+    value.trim().replace(/\s+/g, " ").toLowerCase();
+  return `${fold(role)}\0${fold(accessibleName)}`;
+}
+
+function copySemanticNode(
+  node: SemanticNode,
+  children: SemanticNode[] | undefined,
+  duplicateRoleNameCount?: number,
+): SemanticNode {
+  return {
+    ...(node.id ? { id: node.id } : {}),
+    role: node.role,
+    ...(node.accessibleName ? { accessibleName: node.accessibleName } : {}),
+    ...(node.container ? { container: node.container } : {}),
+    ...(duplicateRoleNameCount !== undefined && duplicateRoleNameCount >= 2
+      ? { duplicateRoleNameCount } : {}),
+    ...(children && children.length > 0 ? { children } : {}),
+  };
+}
+
+/**
+ * Mark interactive nodes whose normalized (role, accessible name)
+ * repeats in this snapshot. Unique nodes stay unannotated. Runtime
+ * refs and extraction selectors never enter this copy.
+ */
+export function annotateDuplicateRoleNames(
+  nodes: SemanticNode[],
+): SemanticNode[] {
+  const counts = new Map<string, number>();
+  const countWalk = (list: SemanticNode[]): void => {
+    for (const node of list) {
+      const name = node.accessibleName?.trim();
+      if (isActionable(node) && name) {
+        const key = normalizeObservedRoleName(node.role, node.accessibleName ?? "");
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+      }
+      if (node.children?.length) countWalk(node.children);
+    }
+  };
+  countWalk(nodes);
+
+  const annotateWalk = (list: SemanticNode[]): SemanticNode[] =>
+    list.map((node) => {
+      const children = node.children?.length
+        ? annotateWalk(node.children) : undefined;
+      const name = node.accessibleName?.trim();
+      const count = isActionable(node) && name
+        ? counts.get(normalizeObservedRoleName(
+          node.role, node.accessibleName ?? "")) ?? 0
+        : 0;
+      return copySemanticNode(
+        node, children, count >= 2 ? count : undefined);
+    });
+  return annotateWalk(nodes);
 }
 
 const MAIN_LANDMARK_ROLES = new Set(["main", "article"]);
@@ -129,14 +194,10 @@ function rebuild(nodes: IndexedNode[], keep: Set<IndexedNode>): SemanticNode[] {
       continue;
     }
     const children = rebuild(indexed.children, keep);
-    out.push({
-      ...(indexed.node.id ? { id: indexed.node.id } : {}),
-      role: indexed.node.role,
-      ...(indexed.node.accessibleName
-        ? { accessibleName: indexed.node.accessibleName } : {}),
-      ...(indexed.node.container ? { container: indexed.node.container } : {}),
-      ...(children.length > 0 ? { children } : {}),
-    });
+    out.push(copySemanticNode(
+      indexed.node,
+      children.length > 0 ? children : undefined,
+    ));
   }
   return out;
 }
@@ -218,15 +279,16 @@ export function compactObservationSnapshot(
   const originalNodeCount = countObservationNodes(nodes);
   const originalChars = snapshotChars(nodes);
   if (originalNodeCount <= nodeCap && originalChars <= charCap) {
+    const annotated = annotateDuplicateRoleNames(nodes);
     return {
-      snapshot: nodes,
+      snapshot: annotated,
       truncation: {
         truncated: false,
         originalNodeCount,
         keptNodeCount: originalNodeCount,
         originalChars,
-        keptChars: originalChars,
-        prioritizedActionable: flattenObservation(nodes)
+        keptChars: snapshotChars(annotated),
+        prioritizedActionable: flattenObservation(annotated)
           .filter(isActionable).length,
       },
     };
@@ -288,17 +350,18 @@ export function compactObservationSnapshot(
     compacted = rebuild(roots, keep);
   }
 
-  const keptNodeCount = countObservationNodes(compacted);
-  const keptChars = snapshotChars(compacted);
+  const annotated = annotateDuplicateRoleNames(compacted);
+  const keptNodeCount = countObservationNodes(annotated);
+  const keptChars = snapshotChars(annotated);
   return {
-    snapshot: compacted,
+    snapshot: annotated,
     truncation: {
       truncated: keptNodeCount < originalNodeCount || keptChars < originalChars,
       originalNodeCount,
       keptNodeCount,
       originalChars,
       keptChars,
-      prioritizedActionable: flattenObservation(compacted)
+      prioritizedActionable: flattenObservation(annotated)
         .filter(isActionable).length,
       reason: "observation exceeded size cap; kept actionable nodes "
         + "and surrounding item context",
@@ -311,7 +374,12 @@ export function compactObservation(
   options: { nodeCap?: number; charCap?: number } = {},
 ): Observation {
   const compacted = compactObservationSnapshot(observation.snapshot, options);
-  if (!compacted.truncation.truncated) return observation;
+  if (!compacted.truncation.truncated) {
+    return {
+      ...observation,
+      snapshot: compacted.snapshot,
+    };
+  }
   return {
     ...observation,
     snapshot: compacted.snapshot,

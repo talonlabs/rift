@@ -7,7 +7,8 @@
  * Discipline: every action is adjudicated by the Policy Engine
  * (evaluate -> ALLOW -> consumeAuthorization -> execute); snapshot
  * refs are runtime handles for the resolved element only and never
- * enter Observation semantics, trace details, or draft knowledge.
+ * enter Observation semantics, proposer prompts, or draft knowledge.
+ * Executed-action traces may record the matched ref for diagnostics.
  */
 import { execFile } from "node:child_process";
 import {
@@ -1011,6 +1012,7 @@ export class AgentBrowserExplorationSession implements ExplorationSession {
       };
     }
 
+    const urlBefore = this.currentUrl;
     try {
       if (needsTarget && located.locator) {
         const rechecked = await this.locate({
@@ -1075,6 +1077,9 @@ export class AgentBrowserExplorationSession implements ExplorationSession {
     this.record("action", {
       action: sanitizedAction(current), status: "EXECUTED",
       matches: located.matches, url: redactUrl(this.currentUrl),
+      urlBefore: redactUrl(urlBefore),
+      urlAfter: redactUrl(this.currentUrl),
+      ...(located.node?.ref ? { matchedRef: located.node.ref } : {}),
     });
     if (this.options.businessPostconditions?.length) {
       const evidence = await this.extractPostconditionEvidence(

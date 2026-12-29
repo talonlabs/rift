@@ -104,7 +104,7 @@ The demo uses the **guided** Step 5 overlay (`mode: guided` in the full output: 
 
 ### Install from npm
 
-[`@talonlabs/rift@0.2.0`](https://www.npmjs.com/package/@talonlabs/rift) is available on npm and installs the `rift` binary. pnpm is not needed.
+[`@talonlabs/rift@0.2.1`](https://www.npmjs.com/package/@talonlabs/rift) is available on npm and installs the `rift` binary. pnpm is not needed.
 
 ```bash
 npm install --global @talonlabs/rift

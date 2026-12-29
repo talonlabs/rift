@@ -2,8 +2,9 @@
 
 RFC-0002 exploration: provider contract + OpenAI-compatible adapter,
 policy-gated agent-browser ExplorationSession, trace/Evidence Bundle,
-budget accounting, compact observation history, assertion-based
-gap completion, bounded provider retries, structured-output fallback,
+budget accounting, compact observation history with duplicate
+`(role, name)` markers, assertion-based gap completion, bounded
+provider retries, structured-output fallback,
 reasoning-effort retry for length-truncated reasoning-only responses,
 JSON fence extraction, and the exploration loop driver.
 

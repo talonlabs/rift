@@ -37,6 +37,8 @@
     "integration/saucedemo-extraction.test.ts",
     "integration/bench-v02.test.ts",
     "unit/saucedemo-local-fixture.test.ts",
+    "unit/explore-proposal-normalize.test.ts",
+    "unit/provider-rate-limit-retry.test.ts",
     "unit/bench-v02-safety.test.ts",
     "integration/minimal-api-example.test.ts",
     "integration/hardening-scoped-execution.test.ts"
