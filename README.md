@@ -36,7 +36,7 @@ Requires Node.js >= 20 and npm. The first run downloads the package from npm.
 npx @talonlabs/rift demo
 ```
 
-The demo takes about **8 seconds** (7.6 seconds in our run of `@talonlabs/rift@0.2.0`; download time and hardware affect the total). It is **offline and fake-tested**, using a scripted fake provider and a fake browser, with **zero LLM calls**. No API key, Chrome, or source checkout is needed. To skip the npm confirmation prompt, use `npx --yes @talonlabs/rift@0.2.0 demo`.
+The demo takes about **8 seconds** (7.6 seconds in our run of `@talonlabs/rift@0.2.0`; download time and hardware affect the total). It is **offline and fake-tested**, using a scripted fake provider and a fake browser, with **zero LLM calls**. No API key, Chrome, or source checkout is needed. To skip the npm confirmation prompt, use `npx --yes @talonlabs/rift@0.2.1 demo`.
 
 ![RIFT demo: offline fake-tested pipeline walkthrough](docs/assets/demo.gif)
 
@@ -127,7 +127,7 @@ To build and install a local tarball from the source checkout instead:
 
 ```bash
 pnpm pack:cli
-npm install --global apps/cli/dist/talonlabs-rift-0.1.0.tgz
+npm install --global apps/cli/dist/talonlabs-rift-0.2.1.tgz
 cd /tmp && rift demo
 ```
 
@@ -200,10 +200,11 @@ RIFT also records negative knowledge and tracks test health through a lifecycle.
 
 ## Verification & Transparency
 
-RIFT v0.1.0 is a research-grade core. The evidence below separates the offline demo from runs against real providers and browsers.
+RIFT is an evidence-first testing framework. The current release is [v0.2.1](https://github.com/talonlabs/rift/releases/tag/v0.2.1). See the [v0.2 live-test record](docs/acceptance/v0.2-live-benchmark.md) for later real-provider results. The evidence below separates the offline demo from earlier real-provider checks.
 
 - **Built-in demo:** `rift demo` is **offline and fake-tested**, using a scripted fake provider, a fake browser, and a simulated reviewer. It demonstrates the product flow and is not evidence of real-LLM or real-browser exploration.
-- **Real-provider evidence is small.** As disclosed in the [benchmark](docs/benchmark.md), on local and self-hosted fixtures, some unguided explorations produced candidates that were confirmed, passed verification gates, and passed 10/10 zero-LLM regressions. All 8 decoy series failed. The only hosted third-party attempt failed closed and is pending review. Exploration used one model, one provider host, and one operator setup, with no independent reviewer.
+- **Earlier real-provider evidence is small.** As disclosed in the [benchmark](docs/benchmark.md), on local and self-hosted fixtures, some unguided explorations produced candidates that were confirmed, passed verification gates, and passed 10/10 zero-LLM regressions. All 8 decoy series failed. The one hosted third-party attempt in those earlier runs failed closed and is pending review. Exploration used one model, one provider host, and one operator setup, with no independent reviewer.
+- **v0.2.0 live tests:** the [v0.2 live-test record](docs/acceptance/v0.2-live-benchmark.md) combines 10 candidates accepted in Round 6 (including a public catalog) with 4 hosted Sauce Demo completions from Round 5, all confirmed and followed by 10/10 zero-LLM regressions. This is a cross-commit result, not a single-commit 14/14; Round 6 Sauce Demo exploration failed in 4/4 trials.
 - **Real-environment verification:** real agent-browser + Chrome on the local `demo-shop` and self-hosted Conduit (RealWorld); HTTP API, data fixtures, and mocks against local services; k6 against localhost; one physical Android 7.1 device; localhost remote runner.
 - **Not yet verified:** third-party hosted production targets, iOS and other Android hardware, production-scale load, and remote multi-host/TLS deployment.
 - **Human review remains mandatory:** every exploration candidate and repair is human-reviewed. Auto-confirm and automatic promotion to `STABLE` would require a new RFC.
@@ -249,3 +250,17 @@ pnpm test
 ## License
 
 [MIT](LICENSE). Maintained by Talon Labs Contributors.
+
+## Brand & Trademark Notice
+
+The source code and documentation in this repository are licensed under the MIT License. The **Talon Labs** name, logos, and brand visual assets are reserved. They may not be used to imply official endorsement or for unauthorized commercial promotion. Ordinary linking and attribution are welcome.
+
+---
+
+## Part of Talon Labs
+
+Deterministic QA & Verification Infrastructure for Software and AI Agents.
+
+[VTB](https://github.com/talonlabs/vtb-middleware) | [bvakit](https://github.com/talonlabs/bvakit) | [TraceProof](https://github.com/talonlabs/traceproof)
+
+[All Talon Labs projects](https://github.com/talonlabs) | [X](https://x.com/TalonLabsx) | [Juejin](https://juejin.cn/user/3198905484062489)
