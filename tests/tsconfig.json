@@ -40,6 +40,10 @@
     "unit/explore-proposal-normalize.test.ts",
     "unit/provider-rate-limit-retry.test.ts",
     "unit/bench-v02-safety.test.ts",
+    "unit/explore-scope-auto-anchor.test.ts",
+    "unit/explore-negative-dead-end.test.ts",
+    "unit/explore-negative-knowledge-load.test.ts",
+    "unit/demo-real-web.test.ts",
     "integration/minimal-api-example.test.ts",
     "integration/hardening-scoped-execution.test.ts"
   ]

@@ -350,6 +350,9 @@ describe("precondition extraction strategies", () => {
         if (args.includes("get") && args.includes("count")) {
           return json({ count: 1 });
         }
+        if (args.includes("is") && args.includes("visible")) {
+          return json({ visible: true });
+        }
         if (args.includes("click")) {
           return { code: 0, stdout: "✓ Done", stderr: "" };
         }

@@ -495,6 +495,7 @@ export function generateExploreCandidates(
           tokens: input.cost.tokens,
           steps: input.cost.steps,
           wall_clock_ms: input.cost.wallClockMs,
+          provider_calls: input.cost.providerCalls,
         },
         reused_capabilities: input.reusedCapabilities,
         reuse_decisions: input.reuseDecisions,

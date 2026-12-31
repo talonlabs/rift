@@ -40,7 +40,7 @@ RIFT is an evidence-first AI end-to-end testing framework. A model explores only
 Requires Node.js >= 20 and npm. The first run downloads the package from npm.
 
 ```bash
-npx --yes @talonlabs/rift@0.2.1 demo
+npx --yes @talonlabs/rift@0.2.2 demo
 ```
 
 The demo takes about **8 seconds** (7.6 seconds in our run of `@talonlabs/rift@0.2.0`; download time and hardware affect the total). It is **offline and fake-tested**, using a scripted fake provider and a fake browser, with **zero LLM calls**. No API key, Chrome, or source checkout is needed.
@@ -105,10 +105,10 @@ The demo uses the **guided** Step 5 overlay (`mode: guided` in the full output: 
 
 ### Install the CLI
 
-[`@talonlabs/rift@0.2.1`](https://www.npmjs.com/package/@talonlabs/rift) is available on npm and installs the `rift` binary. pnpm is not needed.
+[`@talonlabs/rift@0.2.2`](https://www.npmjs.com/package/@talonlabs/rift) is available on npm and installs the `rift` binary. pnpm is not needed.
 
 ```bash
-npm install --global @talonlabs/rift@0.2.1
+npm install --global @talonlabs/rift@0.2.2
 rift demo /tmp/rift-demo
 rift doctor --project /tmp/rift-demo
 rift init /tmp/my-tests --name my-project
@@ -133,7 +133,7 @@ To build and install a local tarball from the source checkout instead:
 
 ```bash
 pnpm pack:cli
-npm install --global apps/cli/dist/talonlabs-rift-0.2.1.tgz
+npm install --global apps/cli/dist/talonlabs-rift-0.2.2.tgz
 cd /tmp && rift demo
 ```
 

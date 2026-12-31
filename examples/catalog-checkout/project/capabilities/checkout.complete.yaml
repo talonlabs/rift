@@ -1,0 +1,6 @@
+id: checkout.complete
+name: Complete catalog checkout
+purpose: Add a named product from a multi-card inventory and finish checkout
+tags: [cart, checkout]
+preconditions: [session_established]
+postconditions: [order_completed]

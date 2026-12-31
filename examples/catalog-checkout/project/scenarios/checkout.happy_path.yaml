@@ -1,0 +1,60 @@
+id: checkout.happy_path
+name: Login, add a named catalog product, and complete checkout
+tags: [catalog-checkout, real-web-demo]
+preconditions: [test_user_exists]
+capabilities: [identity.login, checkout.complete]
+assertions: [identity.authenticated]
+input_refs:
+  checkout-first-name:
+    description: Checkout first name
+  checkout-last-name:
+    description: Checkout last name
+  checkout-postal-code:
+    description: Checkout postal code
+planned_writes:
+  - action_kind: click
+    target:
+      role: button
+      accessible_name: Add to cart
+  - action_kind: click
+    target:
+      role: link
+      accessible_name: Cart
+  - action_kind: click
+    target:
+      role: button
+      accessible_name: Checkout
+  - action_kind: fill
+    target:
+      role: textbox
+      accessible_name: First Name
+  - action_kind: fill
+    target:
+      role: textbox
+      accessible_name: Last Name
+  - action_kind: fill
+    target:
+      role: textbox
+      accessible_name: Zip/Postal Code
+  - action_kind: click
+    target:
+      role: button
+      accessible_name: Continue checkout
+  - action_kind: click
+    target:
+      role: button
+      accessible_name: Finish
+assertion_specs:
+  order.completed:
+    kind: business_state
+    description: Checkout finishes on the thank-you page
+    expected:
+      entity: order
+      fields:
+        order_status: "Thank you for your order!"
+    evidence_required:
+      - order_status
+    extract:
+      order_status:
+        strategy: adapter_native
+        value: ".complete-header"

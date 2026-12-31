@@ -175,3 +175,86 @@ export function synthesizeStableLocator(
       + "indistinguishable controls cannot be persisted by position",
   };
 }
+
+export interface AutoAnchorInput {
+  role: string;
+  name: string;
+  /** Intent, purpose, and any declared descriptions from the proposal.
+   *  Used only to choose among already-matching repeated controls. */
+  contextText: string;
+}
+
+function contextNamesAnchor(contextText: string, anchor: string): boolean {
+  const haystack = contextText.trim();
+  const needle = anchor.trim();
+  if (!haystack || !needle) return false;
+  return haystack.includes(needle);
+}
+
+/**
+ * When a global role+name matches multiple card/list controls, try to
+ * persist a unique `scope_semantic` locator anchored to the product
+ * title / card container named in the action context.
+ *
+ * Fail-closed:
+ *  - context names zero or several card anchors
+ *  - the named card still contains more than one matching target
+ *  - the only available anchors are dynamic values (prices, counts)
+ * Never picks the first match.
+ */
+export function autoAnchorAmbiguousRoleName(
+  snapshotText: string, input: AutoAnchorInput,
+): LocatorSynthesisResult {
+  const roots = parseSnapshotTree(snapshotText);
+  const nodes = allNodes(roots);
+  const role = input.role.toLowerCase();
+  const hits = nodes.filter((node) =>
+    node.role === role && node.name === input.name);
+  if (hits.length <= 1) {
+    return {
+      ok: false,
+      reason: "role_name is not ambiguous; container auto-anchor is unnecessary",
+    };
+  }
+
+  const synthesized: Array<{
+    ref: string; description: string; locator: LocatorCandidate;
+  }> = [];
+  for (const hit of hits) {
+    if (!hit.ref) continue;
+    const result = synthesizeStableLocator(snapshotText, { ref: hit.ref });
+    if (!result.ok || result.locator.strategy !== "scope_semantic") continue;
+    const description = result.locator.description ?? "";
+    if (!stableName(description, "description")) continue;
+    synthesized.push({
+      ref: hit.ref, description, locator: result.locator,
+    });
+  }
+
+  const named = synthesized.filter((entry) =>
+    contextNamesAnchor(input.contextText, entry.description));
+  const uniqueDescriptions = [...new Set(named.map((entry) => entry.description))];
+  if (uniqueDescriptions.length !== 1) {
+    return {
+      ok: false,
+      reason: "action context does not uniquely name one card or container anchor",
+    };
+  }
+  const description = uniqueDescriptions[0] as string;
+  const matched = named.filter((entry) => entry.description === description);
+  const uniqueRefs = [...new Set(matched.map((entry) => entry.ref))];
+  if (uniqueRefs.length !== 1 || !matched[0]) {
+    return {
+      ok: false,
+      reason: "named card still resolves to multiple matching controls",
+    };
+  }
+  const locator = matched[0].locator;
+  if (!resolvesTo(roots, locator, matched[0].ref)) {
+    return {
+      ok: false,
+      reason: "synthesized scope_semantic locator did not uniquely resolve",
+    };
+  }
+  return { ok: true, locator };
+}

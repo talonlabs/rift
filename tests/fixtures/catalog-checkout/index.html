@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Catalog Checkout</title>
+<style>
+  body { font-family: sans-serif; margin: 2rem; }
+  .inventory_item { border: 1px solid #ccc; margin: 0.75rem 0; padding: 0.75rem; }
+  button, a { margin: 0.25rem; }
+  [hidden] { display: none; }
+</style>
+</head>
+<body>
+<!-- Multi-card checkout fixture. No data-testid. Repeated Add to cart
+     buttons must be scoped by product title. -->
+<section id="page-login">
+  <h1>Catalog Checkout</h1>
+  <h2>Login</h2>
+  <form id="login-form">
+    <label>Username <input id="user-name" aria-label="Username"></label>
+    <label>Password <input id="password" type="password" aria-label="Password"></label>
+    <button type="submit">Login</button>
+    <p id="login-error"></p>
+  </form>
+</section>
+
+<section id="page-inventory" hidden>
+  <button type="button" id="open-menu">Open Menu</button>
+  <a href="#cart" id="cart-link">Cart</a>
+  <h1>Products</h1>
+  <p>Cart items: <span id="cart-count">0</span></p>
+  <div class="inventory_list" id="inventory-list"></div>
+</section>
+
+<section id="page-cart" hidden>
+  <h1>Your Cart</h1>
+  <ul id="cart-lines"></ul>
+  <button type="button" id="checkout">Checkout</button>
+  <button type="button" id="continue-shopping">Continue Shopping</button>
+</section>
+
+<section id="page-checkout" hidden>
+  <h1>Checkout: Your Information</h1>
+  <form id="checkout-form">
+    <label>First Name <input id="first-name" aria-label="First Name"></label>
+    <label>Last Name <input id="last-name" aria-label="Last Name"></label>
+    <label>Zip/Postal Code <input id="postal-code" aria-label="Zip/Postal Code"></label>
+    <button type="submit">Continue checkout</button>
+    <p id="checkout-error"></p>
+  </form>
+</section>
+
+<section id="page-overview" hidden>
+  <h1>Checkout: Overview</h1>
+  <p id="overview-items"></p>
+  <button type="button" id="finish">Finish</button>
+</section>
+
+<section id="page-complete" hidden>
+  <h1 class="complete-header" id="complete-header">Thank you for your order!</h1>
+  <p>Order status: <span id="order-status"> complete</span></p>
+</section>
+
+<script src="/app.js"></script>
+</body>
+</html>

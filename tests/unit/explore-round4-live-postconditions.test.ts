@@ -414,6 +414,12 @@ describe("session extractEvidence for checkout.refund locators", () => {
             count: selector.includes("refund-status") ? 1 : 0,
           });
         }
+        if (args.includes("is") && args.includes("visible")) {
+          const selector = args[args.indexOf("visible") + 1] ?? "";
+          return selector.includes("refund-status")
+            ? json({ visible: true })
+            : { code: 1, stdout: "", stderr: `Element not found: ${selector}` };
+        }
         if (args.includes("get") && args.includes("text")) {
           const selector = args[args.indexOf("text") + 1] ?? "";
           if (selector.includes("refund-status")) {
@@ -447,6 +453,9 @@ describe("session extractEvidence for checkout.refund locators", () => {
         if (args.includes("get") && args.includes("count")) {
           return json({ count: 0 });
         }
+        if (args.includes("is") && args.includes("visible")) {
+          return { code: 1, stdout: "", stderr: "Element not found" };
+        }
         return { code: 0, stdout: "", stderr: "" };
       },
     });
@@ -470,6 +479,9 @@ describe("session extractEvidence for checkout.refund locators", () => {
         }
         if (args.includes("get") && args.includes("count")) {
           return json({ count: 1 });
+        }
+        if (args.includes("is") && args.includes("visible")) {
+          return json({ visible: true });
         }
         if (args.includes("get") && args.includes("text")) {
           return json({ text: "未申请" });

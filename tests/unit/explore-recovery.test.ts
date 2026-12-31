@@ -283,7 +283,7 @@ describe("v0.2 PR 5 bounded recovery", () => {
       },
     });
     expect(generated?.unresolvedGaps).toEqual([]);
-  });
+  }, 15_000);
 
   it("reports a clean success separately from a recovered success", async () => {
     const dir = mkdtempSync(join(tmpdir(), "rift-recovery-clean-"));
@@ -319,7 +319,7 @@ describe("v0.2 PR 5 bounded recovery", () => {
     });
     expect(result.status, result.reason).toBe("completed");
     expect(result.recovery).toBe("clean");
-  });
+  }, 15_000);
 
   it("three ambiguous proposals terminate within the replan limit", async () => {
     const session = new ScriptedSession([
@@ -411,7 +411,7 @@ describe("v0.2 PR 5 bounded recovery", () => {
       availableAssertionContracts: ["refund.requested"],
     });
     expect(result.status).toBe("blocked");
-    expect(session.performCalls).toBe(2);
+    expect(session.performCalls).toBe(1);
     expect(result.reason).toMatch(/repeated/i);
   });
 

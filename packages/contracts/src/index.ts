@@ -314,7 +314,10 @@ export interface ExplorationProvenance {
   provider: string; model: string; environment: string;
   side_effect_level: "L-READ" | "L-WRITE";
   budget?: { tokens?: number; steps?: number; wall_clock_ms?: number };
-  used?: { tokens?: number; steps?: number; wall_clock_ms?: number };
+  used?: {
+    tokens?: number; steps?: number; wall_clock_ms?: number;
+    provider_calls?: number;
+  };
   reused_capabilities?: string[];
   reuse_decisions?: ReuseDecision[];
   explored_gaps?: string[];

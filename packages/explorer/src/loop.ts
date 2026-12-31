@@ -38,7 +38,10 @@ import {
   BudgetExceededError, ExplorationBudget, estimateInputTokens,
   type ExplorationCost,
 } from "./budget.js";
-import { redactUrl, redactUrlsInText } from "./redact.js";
+import {
+  normalizePriorNegativeKnowledge, redactExplorationSecrets, redactUrl,
+  redactUrlsInText,
+} from "./redact.js";
 import { ProviderError } from "./provider.js";
 import {
   compactObservation, summarizeActionHistory,
@@ -181,6 +184,14 @@ export interface ExplorationLoopOptions {
   now?: () => Date;
   maxTokensPerCall?: number;
   providerTimeoutMs?: number;
+  /** Previously recorded failed exploration paths for this scenario.
+   *  Tried step labels are shown to the proposer and skipped if
+   *  proposed again on the same exploration. */
+  priorNegativeKnowledge?: Array<{
+    gap: string;
+    reason: string;
+    tried?: string[];
+  }>;
 }
 
 interface Proposal {
@@ -959,6 +970,19 @@ export async function runExploration(
     page: string;
     count: number;
   } | undefined;
+  const deadEnds: Array<{
+    page: string;
+    fingerprint: string;
+    intent: string;
+    label: string;
+    code: string;
+  }> = [];
+  const priorNegativeKnowledge = normalizePriorNegativeKnowledge(
+    options.priorNegativeKnowledge,
+  );
+  const priorTried = new Set(
+    priorNegativeKnowledge.flatMap((record) => record.tried ?? []),
+  );
 
   let traceReference: TraceReference | undefined;
   let traceFinalizeAttempted = false;
@@ -979,7 +1003,10 @@ export async function runExploration(
     let negativeKnowledge: NegativeKnowledge | undefined;
     if (status !== "completed" && traceReference) {
       const gap = [...remainingGaps][0] ?? options.gaps[0] ?? "unknown";
-      const nkReason = negativeReasonFor(status, reason ?? "");
+      const nkReason = negativeReasonFor(
+        status,
+        [reason ?? "", ...deadEnds.map((entry) => entry.code)].join(" "),
+      );
       const at = now().toISOString();
       negativeKnowledge = {
         id: `nk.${negativeKnowledgeDedupKey({
@@ -988,7 +1015,10 @@ export async function runExploration(
         scenario: options.context.scenarioId,
         gap,
         reason: nkReason,
-        tried: [...tried],
+        tried: [...new Set([
+          ...tried,
+          ...deadEnds.map((entry) => entry.label),
+        ])].map((entry) => redactExplorationSecrets(entry)),
         tokens_used: cost.tokens,
         first_seen_at: at,
         last_seen_at: at,
@@ -1275,6 +1305,23 @@ export async function runExploration(
       ? { actionHistory: summarizeActionHistory(actionHistory) }
       : {}),
     ...(lastActionResult ? { actionResult: lastActionResult } : {}),
+    ...((deadEnds.length > 0 || priorNegativeKnowledge.length > 0)
+      ? {
+          avoidRepeating: [
+            ...deadEnds.map((entry) => ({
+              action: redactExplorationSecrets(entry.label),
+              code: redactExplorationSecrets(entry.code),
+            })),
+            ...priorNegativeKnowledge.flatMap((record) =>
+              (record.tried ?? []).map((label) => ({
+                action: label, code: record.reason, gap: record.gap,
+              }))),
+          ],
+          ...(priorNegativeKnowledge.length
+            ? { priorNegativeKnowledge }
+            : {}),
+        }
+      : {}),
     ...(pendingInvalidProposal
       ? {
           proposalInvalid: {
@@ -1729,7 +1776,29 @@ export async function runExploration(
       };
       const preActionSatisfied = await allRequiredAssertionsSatisfied(
         observation);
-      const result = await options.session.performAction(action);
+      const fingerprint = actionFingerprint(action);
+      const page = pageStateKey(observation);
+      const actionLabel = `${action.action.kind} ${action.intent}`;
+      const repeatedDeadEnd = deadEnds.some((entry) =>
+        entry.page === page
+        && (entry.fingerprint === fingerprint || entry.label === actionLabel))
+        || priorTried.has(actionLabel)
+        || priorTried.has(action.intent);
+      const result = repeatedDeadEnd
+        ? {
+            status: "FAILED" as const,
+            code: "AMBIGUOUS",
+            reason: "repeated dead-end action recorded in negative knowledge; "
+              + "the same failed step was not executed again",
+            matches: 0,
+          }
+        : await options.session.performAction(action);
+      if (repeatedDeadEnd) {
+        options.recordTraceEvent?.("recovery", {
+          code: "REPEATED_DEAD_END",
+          action: actionLabel,
+        });
+      }
       budget.recordActionOutcome(result.status);
       bumpEvidenceGeneration();
       if (result.observation) {
@@ -1981,6 +2050,22 @@ export async function runExploration(
         continue;
       }
 
+      deadEnds.push({
+        page: pageStateKey(observation),
+        fingerprint: actionFingerprint(action),
+        intent: action.intent,
+        label: `${action.action.kind} ${action.intent}`,
+        code: (result.code
+          ?? codeFromReason(result.status, result.reason)) as string,
+      });
+      if (repeatedDeadEnd) {
+        gapRecords.push({
+          gap: proposal.gap ?? [...remainingGaps][0] ?? "unknown",
+          reason: result.reason ?? "repeated dead-end action",
+          tried: [...tried],
+        });
+        return finish("blocked", result.reason ?? "repeated dead-end action");
+      }
       const recovered = await recoverOrStop(result, proposal, observation, action);
       if (recovered === "continue") continue;
       gapRecords.push({

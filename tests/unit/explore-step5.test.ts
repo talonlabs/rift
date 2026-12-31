@@ -84,7 +84,7 @@ describe("Step 5 refund fixture + scenario intent", () => {
     expect(dry.out).toContain("plannedWrites (2");
     expect(dry.out).toContain("申请退款");
     expect(dry.out).toContain("dry-run");
-  });
+  }, 15_000);
 
   it("candidate step extracts pending-contract evidence fields", () => {
     const [g] = generateExploreCandidates({
@@ -334,7 +334,7 @@ describe("PR #12 P1-1 refund assertion reaches final regression", () => {
     expect(record.tool_version).toBeTruthy();
     expect(record.confirmed_content_sha256).toMatch(/^[0-9a-f]{64}$/);
     expect(runCli(["validate", project]).code).toBe(0);
-  });
+  }, 15_000);
 });
 
 describe("PR #12 P1-2 two-stage candidate-specific harness (fake)", () => {

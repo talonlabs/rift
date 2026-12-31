@@ -9,7 +9,7 @@ regression runs with zero LLM calls.
 ```bash
 npm install --global @talonlabs/rift
 # or run without installing
-npx --yes @talonlabs/rift@0.2.1 demo
+npx --yes @talonlabs/rift@0.2.2 demo
 ```
 
 The package is self-contained: one ESM bundle with no runtime dependencies,

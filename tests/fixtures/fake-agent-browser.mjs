@@ -65,6 +65,10 @@ function catalogMode() {
   return process.env.FAKE_AGENT_BROWSER_CATALOG === "1";
 }
 
+function catalogCheckoutMode() {
+  return process.env.FAKE_AGENT_BROWSER_CATALOG_CHECKOUT === "1";
+}
+
 function decoyV2Mode() {
   return process.env.FAKE_AGENT_BROWSER_DECOY_V2 === "1";
 }
@@ -98,6 +102,53 @@ function decoyOrders() {
   if (variant === "first") return [eligible, ...rest];
   if (variant === "last") return [...rest, eligible];
   return orders;
+}
+
+function catalogCheckoutElements(state) {
+  const els = [];
+  const add = (id, role, name, className, text, hidden) =>
+    els.push({
+      id, role, name, testid: null, container: null,
+      text: text ?? name, className: className ?? null, children: [],
+      hidden: Boolean(hidden),
+    });
+  const page = state.page;
+  if (page === "login") {
+    add("login-heading", "heading", "Login");
+    add("user-name", "textbox", "Username");
+    add("password", "textbox", "Password");
+    add("login-submit", "button", "Login");
+  } else if (page === "inventory") {
+    add("open-menu", "button", "Open Menu");
+    add("cart-link", "link", "Cart");
+    add("inventory-heading", "heading", "Products");
+    add("backpack-title", "heading", "Sauce Labs Backpack");
+    add("backpack-add", "button", "Add to cart");
+    add("bike-title", "heading", "Sauce Labs Bike Light");
+    add("bike-add", "button", "Add to cart");
+  } else if (page === "cart") {
+    add("cart-heading", "heading", "Your Cart");
+    add("checkout", "button", "Checkout");
+  } else if (page === "checkout") {
+    add("checkout-heading", "heading", "Checkout: Your Information");
+    add("first-name", "textbox", "First Name");
+    add("last-name", "textbox", "Last Name");
+    add("postal-code", "textbox", "Zip/Postal Code");
+    add("continue-checkout", "button", "Continue checkout");
+  } else if (page === "overview") {
+    add("overview-heading", "heading", "Checkout: Overview");
+    add("finish", "button", "Finish");
+  } else if (page === "complete") {
+    add("complete-heading-page", "heading", "Checkout: Complete!");
+  }
+  // The real catalog-checkout SPA keeps #page-complete in the DOM with
+  // [hidden] until Finish. Count/text still see .complete-header.
+  const completeVisible = page === "complete";
+  add(
+    "complete-header", "heading", "Thank you for your order!",
+    "complete-header", "Thank you for your order!", !completeVisible,
+  );
+  return els;
 }
 
 function catalogElements(state) {
@@ -281,6 +332,7 @@ function catalogSnapshotLines(els) {
 
 // Element model mirroring examples/demo-shop/index.html + app.js.
 function elements(state) {
+  if (catalogCheckoutMode()) return catalogCheckoutElements(state);
   if (catalogMode()) return catalogElements(state);
   if (sauceMode() || indistinguishableMode()) return sauceElements(state);
   const els = [];
@@ -378,6 +430,33 @@ function elements(state) {
 
 function click(state, el) {
   log({ cmd: "click", target: el.id, testid: el.testid, name: el.name });
+  if (catalogCheckoutMode()) {
+    if (el.id === "login-submit") {
+      state.page = "inventory";
+      return;
+    }
+    if (el.id === "backpack-add" || el.id === "bike-add") {
+      state.cart = (state.cart ?? 0) + 1;
+      return;
+    }
+    if (el.id === "cart-link") {
+      state.page = "cart";
+      return;
+    }
+    if (el.id === "checkout") {
+      state.page = "checkout";
+      return;
+    }
+    if (el.id === "continue-checkout") {
+      state.page = "overview";
+      return;
+    }
+    if (el.id === "finish") {
+      state.page = "complete";
+      return;
+    }
+    return;
+  }
   if (catalogMode()) {
     if (el.id === "back-catalog") {
       state.page = "list";
@@ -669,7 +748,14 @@ if (state.closed && cmd !== "open") fail("browser is closed");
 switch (cmd) {
   case "open": {
     const opened = rest[0] ?? "";
-    const fresh = catalogMode()
+    const fresh = catalogCheckoutMode()
+      ? {
+          page: process.env.FAKE_AGENT_BROWSER_CATALOG_CHECKOUT_PAGE ?? "inventory",
+          url: opened || "http://127.0.0.1:4176/",
+          values: {}, cart: 0, orders: 1, sessionUser: "",
+          refs: {}, closed: false, sauceCart: [], sauceProduct: "",
+        }
+      : catalogMode()
       ? {
           page: "list",
           url: opened || "http://127.0.0.1:4175/",
@@ -703,7 +789,7 @@ switch (cmd) {
   }
   case "snapshot": {
     const selIdx = rest.indexOf("-s");
-    let els = elements(state);
+    let els = elements(state).filter((el) => !el.hidden);
     if (selIdx >= 0) {
       const ids = parseSelectorList(rest[selIdx + 1] ?? "")?.[0] ?? [];
       // Snapshot scope supports one exact container testid; invalid or
@@ -717,7 +803,7 @@ switch (cmd) {
       ({ lines, refs } = sauceSnapshotLines(state, els));
     } else if ((decoyV2Mode() || decoyLegacyMode()) && state.page === "orders") {
       ({ lines, refs } = decoySnapshotLines(els));
-    } else if (catalogMode()) {
+    } else if (catalogMode() || catalogCheckoutMode()) {
       ({ lines, refs } = catalogSnapshotLines(els));
     } else {
       els.forEach((el, i) => {
@@ -799,14 +885,46 @@ switch (cmd) {
   }
   case "is": {
     const [what, selector] = rest;
-    const hits = bySelector(state, selector ?? "");
+    let hits;
+    if ((selector ?? "").startsWith("@")) {
+      const id = state.refs[(selector ?? "").slice(1)];
+      const el = elements(state).find((e) => e.id === id);
+      hits = el ? [el] : [];
+    } else {
+      hits = bySelector(state, selector ?? "");
+    }
     if (hits.length === 0) {
       console.log(JSON.stringify({
         success: false, data: null, error: `Element not found: ${selector}`,
       }));
       process.exit(1);
     }
-    json({ [what]: true, origin: state.url });
+    const value = what === "visible" ? !hits[0].hidden : true;
+    json({ [what]: value, origin: state.url });
+    break;
+  }
+  case "eval": {
+    const script = rest.find((a) => a !== "--json") ?? "";
+    if (!script.includes("riftVisibleExtract")) fail("unsupported eval");
+    const selMatch = /const selector = ("(?:\\.|[^"\\])*");/.exec(script);
+    const selector = selMatch ? JSON.parse(selMatch[1]) : "";
+    let hits;
+    if (selector.startsWith("@")) {
+      const id = state.refs[selector.slice(1)];
+      const el = elements(state).find((e) => e.id === id);
+      hits = el ? [el] : [];
+    } else {
+      hits = bySelector(state, selector);
+    }
+    const visible = hits.filter((el) => !el.hidden);
+    json({
+      result: {
+        riftVisibleExtract: true,
+        domCount: hits.length,
+        visibleCount: visible.length,
+        text: visible.length === 1 ? String(visible[0].text ?? "") : "",
+      },
+    });
     break;
   }
   case "wait": {

@@ -208,3 +208,12 @@ image alt + visible title) count as one item; anchors in different
 items still fail closed. Mobile implements the same discriminator
 on nested snapshots and rejects the field fail-closed on a flat
 snapshot that cannot evaluate descendants.
+
+## Exploration-time card auto-anchor (2026-12-30)
+
+When a proposed global `role_name` matches repeated card buttons
+(`Add to cart` on a multi-card inventory), exploration synthesizes a
+`scope_semantic` locator only if the action context names exactly one
+stable product/card title and that title uniquely scopes one matching
+control. Unnamed cards, two named cards, or a price-only context stay
+fail-closed. G1 still never clicks the first match.

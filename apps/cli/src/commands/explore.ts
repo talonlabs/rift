@@ -20,7 +20,8 @@ import {
   assertValidAssertionContractId, checkExploreVerifyPrecheck,
   confirmExploreCandidate, createProviderFromConfig,
   exportEvidenceBundle, generateExploreCandidates,
-  pendingAssertionContractFile, runExploration,
+  normalizePriorNegativeKnowledge, pendingAssertionContractFile,
+  runExploration,
   type ExtractableBusinessAssertion, type PlannedAction,
 } from "@rift/explorer";
 import { validate } from "@rift/schema";
@@ -66,6 +67,26 @@ export interface ExploreFailureDiagnostics {
   tracePath?: string;
   nextCommand: string;
   detail?: string;
+}
+
+/** Select open negative-knowledge records for a scenario. Empty,
+ *  null, or malformed YAML files are skipped instead of throwing. */
+export function selectPriorNegativeKnowledge(
+  records: Array<{ data?: unknown }>,
+  scenarioId: string,
+): Array<{ gap: string; reason: string; tried?: string[] }> {
+  const usable = records.flatMap((record) => {
+    const data = record?.data;
+    if (!data || typeof data !== "object" || Array.isArray(data)) return [];
+    const raw = data as Record<string, unknown>;
+    if (raw.scenario !== scenarioId || raw.status !== "open") return [];
+    return [{
+      gap: raw.gap,
+      reason: typeof raw.reason === "string" ? raw.reason : String(raw.reason ?? ""),
+      tried: raw.tried,
+    }];
+  });
+  return normalizePriorNegativeKnowledge(usable);
 }
 
 /** Actionable exploration-failure diagnostics. Never includes secrets. */
@@ -545,7 +566,12 @@ async function cmdExploreRun(
         allowedInputRefs: availableInputRefs.map((i) => i.ref),
         traceRecorder: recorder,
         resumeExistingSession,
+        locateTimeoutMs: 4_000,
+        locatePollMs: 200,
+        settleTimeoutMs: 2_000,
       });
+      const priorNegativeKnowledge = selectPriorNegativeKnowledge(
+        project.negativeKnowledge, scenarioId);
       const result = await runExploration({
         provider, session, intent,
         gaps: resolve.gaps.map((g) => g.capabilityId),
@@ -559,6 +585,8 @@ async function cmdExploreRun(
           ? { extractableAssertions } : {}),
         plannedActions: plannedWrites,
         exposePlannedWritesToProposer: !unguided,
+        ...(priorNegativeKnowledge.length > 0
+          ? { priorNegativeKnowledge } : {}),
         restartFromGapStart: async () => {
           // Same named session stays open. identity.login starts with
           // `open /`, which reloads demo-shop and resets its in-memory
@@ -604,7 +632,8 @@ async function cmdExploreRun(
   console.log(`  exploration ${result.status}`
     + `${result.recovery ? ` (${result.recovery} success)` : ""}`
     + `${result.reason ? `: ${redactExploreCliText(result.reason)}` : ""} `
-    + `(${result.cost.tokens} tokens, ${result.cost.steps} steps)`);
+    + `(${result.cost.tokens} tokens, ${result.cost.steps} steps, `
+    + `provider calls: ${result.cost.providerCalls})`);
   if (result.negativeKnowledge) {
     writeNegativeKnowledge(project, result.negativeKnowledge);
     console.log(`  negative knowledge recorded: ${result.negativeKnowledge.id}`);

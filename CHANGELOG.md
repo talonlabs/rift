@@ -5,6 +5,46 @@ All phases implement the frozen architecture baseline
 added; `explore` (LLM exploration) is explicitly post-RFC and requires a
 new RFC (§20.3).
 
+## 0.2.2 — 2026-12-31
+
+- **Visible-only web extraction, real-demo LLM call accounting, and
+  negative-knowledge redaction before truncation** —
+  `runner-web` and explorer evidence extraction now require a visible
+  match (`agent-browser` `eval` / `is visible`). Hidden DOM nodes such
+  as catalog-checkout `.complete-header` on the Products page fail
+  closed as `not_found` and never satisfy `order.completed`. Generated
+  candidates record `exploration.used.provider_calls`, the explore CLI
+  prints `provider calls: N`, and `scripts/demo-real-web.mjs --mode real`
+  reads that artifact, fails closed when exploration `llmCalls <= 0` or
+  regression `llmCalls !== 0`, and rejects a one-step Products-page
+  exit. Prior negative-knowledge `gap` / `reason` / `tried` values are
+  redacted before the length cap so a secret straddling the boundary
+  cannot leak.
+
+- **Exploration-time `scope_semantic` auto-anchor, settle waits, and
+  dead-end negative knowledge** —
+  when a proposed `role_name` matches repeated card/list buttons, the
+  explorer synthesizes a unique `scope_semantic` locator only if the
+  action context names exactly one stable product/card title. Unnamed
+  or multi-named cards still fail closed and never click the first
+  match. Exploration `locate()` polls while a target is absent, and
+  post-action settle waits for URL/snapshot change. Failed steps are
+  recorded as dead ends, shown to the proposer, skipped if repeated,
+  and persisted on the exploration negative-knowledge `tried` list.
+  Prior open negative knowledge for the scenario is loaded on the next
+  explore. Empty or malformed negative-knowledge files are skipped,
+  and dead-end labels/reasons are redacted before persistence or
+  prompting. G1 uniqueness, G4 dynamic-value rejection, and G6
+  business-state assertions stay fail-closed.
+
+- **Real-web E2E demo harness** —
+  `scripts/demo-real-web.mjs` runs login → multi-card add-to-cart →
+  checkout against the local catalog-checkout fixture with optional
+  real `agent-browser` + Chrome and an OpenAI-compatible provider
+  (`RIFT_LLM_API_KEY` or `AMD_RADEON_API_KEY`). It writes
+  `real-demo-report.json` and a Markdown summary contrasting
+  exploration tokens/latency with regression `llmCalls: 0`.
+
 ## 0.2.1 — 2026-12-29
 
 - **Compact node selection as the turn-1 primary proposer format** —
@@ -717,7 +757,7 @@ new RFC (§20.3).
   Capability reuse, zero-LLM by construction); Phase 1 interfaces frozen.
   See [docs/acceptance/phase1-closure.md](docs/acceptance/phase1-closure.md).
 
-## Unreleased — Hardening (P0/P1/P2)
+## Hardening (P0/P1/P2)
 
 Hardening within the frozen RFC-0001 baseline; no new concepts. Items
 land incrementally and are only claimed here at the level actually

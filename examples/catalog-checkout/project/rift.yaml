@@ -1,0 +1,55 @@
+schemaVersion: "0.1"
+project:
+  name: catalog-checkout
+  description: "Multi-card checkout fixture for real-web exploration demos"
+framework:
+  version: "0.1.0"
+  ai:
+    enabled: false
+runners:
+  - web
+lifecycle:
+  passesToTested: 1
+  passesToStable: 2
+  agingDays: 14
+regression:
+  llm: false
+  failOnUnknown: true
+evolution:
+  autoPromote: false
+  requireIndependentVerification: true
+  preserveStableVersions: true
+environments:
+  local:
+    baseUrl: http://127.0.0.1:4176/
+    exploration:
+      allowed: true
+      policy:
+        deny_terms:
+          - "Logout"
+        write_terms:
+          - "Add to cart"
+          - "Remove"
+          - "Cart"
+          - "Checkout"
+          - "Continue checkout"
+          - "Finish"
+          - "Continue Shopping"
+        read_terms:
+          - "Open Menu"
+          - "Products"
+        read_roles:
+          - "link"
+        read_paths:
+          - "/"
+credentials:
+  username:
+    secret: catalog-username
+  password:
+    secret: catalog-password
+  checkout_first_name:
+    secret: checkout-first-name
+  checkout_last_name:
+    secret: checkout-last-name
+  checkout_postal_code:
+    secret: checkout-postal-code

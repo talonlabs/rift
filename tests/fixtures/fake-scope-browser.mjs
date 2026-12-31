@@ -82,6 +82,17 @@ if (args[0] === "--version") {
 } else if (args[0] === "get" && args[1] === "text") {
   const target = args[2] ?? "";
   json({ text: target === "@e17" ? alphaName : "( 0 )" });
+} else if (args[0] === "is" && args[1] === "visible") {
+  json({ visible: true });
+} else if (args[0] === "eval") {
+  json({
+    result: {
+      riftVisibleExtract: true,
+      domCount: 1,
+      visibleCount: 1,
+      text: alphaName,
+    },
+  });
 } else if (args[0] === "screenshot") {
   const shot = args[1] ?? join(stateDir, "final.png");
   writeFileSync(shot, "png");

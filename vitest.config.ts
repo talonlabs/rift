@@ -13,5 +13,8 @@ export default defineConfig({
     maxWorkers: 1,
     minWorkers: 1,
     setupFiles: ["tests/setup/reset-provider-cache.ts"],
+    // Fake-browser exploration tests spawn many CLI subprocesses and sit
+    // near the default 5s limit on CPU-starved runners.
+    testTimeout: 15_000,
   },
 });

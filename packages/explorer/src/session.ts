@@ -15,9 +15,9 @@ import {
   browserSessionName, businessRulesForAction, cssStringEscape,
   evaluateBusinessPreconditions, evaluateBusinessPostconditions,
   extractFieldsForPostconditions, extractFieldsForPreconditions,
-  isCssSelector, matchesDiscriminator, parseSnapshotTree,
-  PRECONDITION_FAILED, resolveSemanticScope, stripIconGlyphs,
-  synthesizeStableLocator, testIdSelector,
+  autoAnchorAmbiguousRoleName, isCssSelector, matchesDiscriminator,
+  parseSnapshotTree, PRECONDITION_FAILED, resolveSemanticScope,
+  stripIconGlyphs, synthesizeStableLocator, testIdSelector,
   type BusinessPostcondition, type BusinessRule, type LocatorCandidate,
 } from "@rift/contracts";
 import {
@@ -84,6 +84,13 @@ export interface AgentBrowserSessionOptions {
   /** Injectable command runner (tests use the fake agent-browser). */
   runCommand?: BrowserCommandRunner;
   now?: () => Date;
+  /** Poll locate() until a unique match or this timeout. 0 keeps the
+   *  historical single-snapshot behavior used by unit tests. */
+  locateTimeoutMs?: number;
+  locatePollMs?: number;
+  /** After click/fill/open, wait until URL or snapshot changes, or
+   *  this timeout. 0 disables the wait. */
+  settleTimeoutMs?: number;
 }
 
 interface SnapshotNode extends SemanticNode {
@@ -131,6 +138,10 @@ function parseJsonData(stdout: string): Record<string, unknown> | undefined {
     return typeof data === "object" && data !== null
       ? data as Record<string, unknown> : parsed;
   } catch { return undefined; }
+}
+
+function visibleExtractScript(selector: string): string {
+  return `(() => { const selector = ${JSON.stringify(selector)}; const visible = (el) => { if (!el) return false; try { if (typeof el.checkVisibility === "function" && !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false; } catch { try { if (typeof el.checkVisibility === "function" && !el.checkVisibility()) return false; } catch {} } const style = el.ownerDocument?.defaultView?.getComputedStyle(el); if (style && (style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse")) return false; const box = el.getBoundingClientRect(); return box.width > 0 && box.height > 0; }; let nodes = []; try { nodes = selector.startsWith("@") ? [] : [...document.querySelectorAll(selector)]; } catch { nodes = []; } const matches = nodes.filter(visible); const text = matches.length === 1 ? String(matches[0].innerText || matches[0].textContent || "").trim() : ""; return { riftVisibleExtract: true, domCount: nodes.length, visibleCount: matches.length, text }; })()`;
 }
 
 /** Convert the agent-browser indentation tree into the ref-free
@@ -625,8 +636,61 @@ export class AgentBrowserExplorationSession implements ExplorationSession {
     return ambiguous > 0 ? { matches: ambiguous } : undefined;
   }
 
+  private sleep(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  private actionContextText(action: ExploreAction): string {
+    return [
+      action.intent,
+      action.target.semantic.purpose,
+      action.target.semantic.accessible_name ?? "",
+      ...action.target.locatorCandidates.flatMap((candidate) => [
+        candidate.description ?? "",
+        candidate.name ?? "",
+      ]),
+    ].join(" ");
+  }
+
+  private async waitForSettled(urlBefore: string, snapshotBefore: string): Promise<void> {
+    const timeoutMs = this.options.settleTimeoutMs ?? 0;
+    if (timeoutMs <= 0) return;
+    const pollMs = this.options.locatePollMs ?? 200;
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      try {
+        const url = await this.readUrl();
+        if (!this.originAllowed(url)) return;
+        const { text } = await this.snapshot();
+        if (url !== urlBefore || text !== snapshotBefore) return;
+      } catch {
+        return;
+      }
+      await this.sleep(pollMs);
+    }
+  }
+
   /** Count-before-act resolution over locator candidates in scope. */
   private async locate(action: ExploreAction): Promise<{
+    node?: SnapshotNode; matches: number;
+    locator?: LocatorCandidate;
+    rejectedLocators?: LocatorCandidate[];
+  }> {
+    const timeoutMs = this.options.locateTimeoutMs ?? 0;
+    const pollMs = this.options.locatePollMs ?? 200;
+    const deadline = Date.now() + timeoutMs;
+    let last = await this.locateOnce(action);
+    // Poll only while the target is absent. Ambiguous matches stay
+    // fail-closed immediately; waiting cannot make a duplicate unique
+    // unless the page is still rendering (0 matches).
+    while (last.matches === 0 && Date.now() < deadline) {
+      await this.sleep(pollMs);
+      last = await this.locateOnce(action);
+    }
+    return last;
+  }
+
+  private async locateOnce(action: ExploreAction): Promise<{
     node?: SnapshotNode; matches: number;
     locator?: LocatorCandidate;
     rejectedLocators?: LocatorCandidate[];
@@ -705,6 +769,35 @@ export class AgentBrowserExplorationSession implements ExplorationSession {
         };
       }
       if (planned) return planned;
+      if (snapshotText) {
+        const role = action.target.semantic.role
+          ?? action.target.locatorCandidates.find((c) => c.role)?.role
+          ?? "";
+        const name = action.target.semantic.accessible_name
+          ?? action.target.locatorCandidates.find((c) => c.name)?.name
+          ?? "";
+        if (role && name) {
+          const anchored = autoAnchorAmbiguousRoleName(snapshotText, {
+            role, name, contextText: this.actionContextText(action),
+          });
+          if (anchored.ok) {
+            const hits = this.matchCandidate(
+              nodes, anchored.locator, snapshotText);
+            if (hits.length === 1 && hits[0]) {
+              const resolved = await this.resolveDeclaredContainer(
+                action, hits[0], anchored.locator);
+              return {
+                ...resolved,
+                locator: anchored.locator,
+                rejectedLocators: [
+                  ...rejectedLocators,
+                  ...action.target.locatorCandidates,
+                ],
+              };
+            }
+          }
+        }
+      }
     }
     return {
       matches: ambiguous,
@@ -1013,6 +1106,11 @@ export class AgentBrowserExplorationSession implements ExplorationSession {
     }
 
     const urlBefore = this.currentUrl;
+    let snapshotBefore = "";
+    if ((this.options.settleTimeoutMs ?? 0) > 0) {
+      try { snapshotBefore = (await this.snapshot()).text; }
+      catch { snapshotBefore = ""; }
+    }
     try {
       if (needsTarget && located.locator) {
         const rechecked = await this.locate({
@@ -1061,6 +1159,12 @@ export class AgentBrowserExplorationSession implements ExplorationSession {
         status: "PAUSED_FOR_HUMAN", reason, matches: located.matches,
         code: "URL_UNREADABLE",
       };
+    }
+    if (kind === "click" || kind === "fill" || kind === "open"
+      || kind === "press") {
+      await this.waitForSettled(urlBefore, snapshotBefore);
+      try { this.currentUrl = await this.readUrl(); }
+      catch { /* origin/url checks below still fail closed */ }
     }
     // Post-action origin re-validation FIRST (PR #10): a redirect out
     // of the allowlist pauses exploration, and the unauthorized page
@@ -1169,15 +1273,10 @@ export class AgentBrowserExplorationSession implements ExplorationSession {
       if (candidate.strategy === "adapter_native") {
         const selector = candidate.value ?? "";
         if (!isCssSelector(selector)) return undefined;
-        const count = await this.countSelector(selector);
-        if (count !== 1) return undefined;
-        return await this.readText(selector);
+        return await this.readVisibleText(selector);
       }
       if (candidate.strategy === "test_id" && candidate.value) {
-        const selector = testIdSelector(candidate.value);
-        const count = await this.countSelector(selector);
-        if (count !== 1) return undefined;
-        return await this.readText(selector);
+        return await this.readVisibleText(testIdSelector(candidate.value));
       }
       const located = await this.locate({
         intent: "extract business precondition evidence",
@@ -1192,9 +1291,9 @@ export class AgentBrowserExplorationSession implements ExplorationSession {
         expectedSideEffect: "L-READ",
       });
       if (located.matches !== 1 || !located.node) return undefined;
-      if (located.node.ref) return await this.readText(`@${located.node.ref}`);
+      if (located.node.ref) return await this.readVisibleText(`@${located.node.ref}`);
       if (located.node.testId) {
-        return await this.readText(testIdSelector(located.node.testId));
+        return await this.readVisibleText(testIdSelector(located.node.testId));
       }
       return located.node.accessibleName;
     } catch {
@@ -1207,6 +1306,37 @@ export class AgentBrowserExplorationSession implements ExplorationSession {
     if (r.code !== 0) return 0;
     const data = parseJsonData(r.stdout);
     return typeof data?.count === "number" ? data.count : 0;
+  }
+
+  private async isVisible(selector: string): Promise<boolean> {
+    const r = await this.run(["is", "visible", selector, "--json"]);
+    if (r.code !== 0) return false;
+    const data = parseJsonData(r.stdout);
+    return data?.visible === true;
+  }
+
+  /** Read text only from a visible match. Hidden DOM nodes fail closed. */
+  private async readVisibleText(selector: string): Promise<string | undefined> {
+    if (selector.startsWith("@")) {
+      if (!(await this.isVisible(selector))) return undefined;
+      return await this.readText(selector);
+    }
+    const evaluated = await this.run(["eval", visibleExtractScript(selector), "--json"]);
+    if (evaluated.code === 0) {
+      const data = parseJsonData(evaluated.stdout);
+      const result = (data?.result ?? data) as Record<string, unknown> | undefined;
+      if (result?.riftVisibleExtract === true) {
+        const visibleCount = typeof result.visibleCount === "number"
+          ? result.visibleCount : 0;
+        if (visibleCount !== 1) return undefined;
+        const text = typeof result.text === "string" ? result.text.trim() : "";
+        return text || undefined;
+      }
+    }
+    const count = await this.countSelector(selector);
+    if (count !== 1) return undefined;
+    if (!(await this.isVisible(selector))) return undefined;
+    return await this.readText(selector);
   }
 
   private async readText(selector: string): Promise<string | undefined> {

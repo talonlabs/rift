@@ -93,6 +93,7 @@ describe("Step 4 candidate generation from fake exploration", () => {
     expect(step?.disambiguation?.description).toContain("order-actions");
     expect(c.exploration?.reused_capabilities).toEqual(["identity.login"]);
     expect(c.exploration?.used?.tokens).toBe(1234);
+    expect(c.exploration?.used?.provider_calls).toBe(2);
     expect(c.explorationTokens).toBe(1234);
     expect(g?.pendingAssertionContracts).toHaveLength(1);
     expect(g?.pendingAssertionContracts[0]?.contract.evidence.required)

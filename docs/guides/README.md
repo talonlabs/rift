@@ -31,4 +31,4 @@
   `--mode real` is manual. Recorded live results are in the
   [v0.2 acceptance record](../acceptance/v0.2-live-benchmark.md).
   They are a cross-commit family result, not a same-commit 14/14.
-  `0.2.0` is not published.
+  `@talonlabs/rift@0.2.2` is published on npm.

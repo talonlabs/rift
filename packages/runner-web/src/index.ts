@@ -45,6 +45,10 @@ function parseJsonData(stdout: string): Record<string, unknown> | undefined {
       ? data as Record<string, unknown> : parsed;
   } catch { return undefined; }
 }
+
+function visibleExtractScript(selector: string): string {
+  return `(() => { const selector = ${JSON.stringify(selector)}; const visible = (el) => { if (!el) return false; try { if (typeof el.checkVisibility === "function" && !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false; } catch { try { if (typeof el.checkVisibility === "function" && !el.checkVisibility()) return false; } catch {} } const style = el.ownerDocument?.defaultView?.getComputedStyle(el); if (style && (style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse")) return false; const box = el.getBoundingClientRect(); return box.width > 0 && box.height > 0; }; let nodes = []; try { nodes = selector.startsWith("@") ? [] : [...document.querySelectorAll(selector)]; } catch { nodes = []; } const matches = nodes.filter(visible); const text = matches.length === 1 ? String(matches[0].innerText || matches[0].textContent || "").trim() : ""; return { riftVisibleExtract: true, domCount: nodes.length, visibleCount: matches.length, text }; })()`;
+}
 // Selector construction (CSSOM string escaping) is shared with the
 // explorer session via @rift/contracts/css-selector.ts: a malicious
 // testId/container cannot terminate the attribute string, alter
@@ -223,6 +227,50 @@ export class AgentBrowserWebAdapter implements RunnerAdapter {
     if (r.code !== 0) return 0;
     const data = parseJsonData(r.stdout);
     return typeof data?.count === "number" ? data.count : 0;
+  }
+
+  private async isVisible(selector: string): Promise<boolean> {
+    const r = await this.run(["is", "visible", selector, "--json"]);
+    if (r.code !== 0) return false;
+    const data = parseJsonData(r.stdout);
+    return data?.visible === true;
+  }
+
+  /** Visible-only extraction: hidden / display:none / zero-box nodes
+   *  never satisfy an assertion, even when get count/text still see them. */
+  private async inspectVisibleExtraction(
+    selector: string,
+  ): Promise<{ visibleCount: number; text?: string }> {
+    if (selector.startsWith("@")) {
+      if (!(await this.isVisible(selector))) return { visibleCount: 0 };
+      const text = await this.readSelectorText(selector);
+      return text ? { visibleCount: 1, text } : { visibleCount: 0 };
+    }
+    const script = visibleExtractScript(selector);
+    const evaluated = await this.run(["eval", script, "--json"]);
+    if (evaluated.code === 0) {
+      const data = parseJsonData(evaluated.stdout);
+      const result = (data?.result ?? data) as Record<string, unknown> | undefined;
+      if (result?.riftVisibleExtract === true) {
+        const visibleCount = typeof result.visibleCount === "number"
+          ? result.visibleCount : 0;
+        const text = typeof result.text === "string" ? result.text.trim() : "";
+        return { visibleCount, ...(text ? { text } : {}) };
+      }
+    }
+    const matches = await this.countSelector(selector);
+    if (matches <= 0) return { visibleCount: 0 };
+    if (matches > 1) return { visibleCount: matches };
+    if (!(await this.isVisible(selector))) return { visibleCount: 0 };
+    const text = await this.readSelectorText(selector);
+    return text ? { visibleCount: 1, text } : { visibleCount: 0 };
+  }
+
+  private async readSelectorText(selector: string): Promise<string | undefined> {
+    const r = await this.run(["get", "text", selector, "--json"]);
+    const data = parseJsonData(r.stdout);
+    const text = typeof data?.text === "string" ? data.text.trim() : "";
+    return text || undefined;
   }
 
   /** Count matches for one candidate in scope; returns refs when known. */
@@ -453,38 +501,41 @@ export class AgentBrowserWebAdapter implements RunnerAdapter {
   ): Promise<string> {
     if (candidate.strategy === "adapter_native") {
       const selector = candidate.value ?? "";
-      const matches = await this.countSelector(selector);
-      if (matches === 0) {
+      const inspected = await this.inspectVisibleExtraction(selector);
+      if (inspected.visibleCount === 0) {
         throw this.extractionError(field, candidate, "not_found");
       }
-      if (matches > 1) {
+      if (inspected.visibleCount > 1) {
         throw this.extractionError(
           field, candidate, "ambiguous",
-          `matched ${matches} elements; refusing to read the first`);
+          `matched ${inspected.visibleCount} visible elements; refusing to read the first`);
       }
-      const r = await this.run(["get", "text", selector, "--json"]);
-      const data = parseJsonData(r.stdout);
-      const text = typeof data?.text === "string" ? data.text.trim() : "";
-      if (!text) throw this.extractionError(field, candidate, "not_found");
-      return text;
+      if (!inspected.text) {
+        throw this.extractionError(field, candidate, "not_found");
+      }
+      return inspected.text;
     }
     try {
       const located = await this.locate([candidate], undefined, step.step_key);
       let text: string | undefined;
       if (candidate.strategy === "test_id" && candidate.value) {
-        const r = await this.run(
-          ["get", "text", testIdSelector(candidate.value), "--json"]);
-        const data = parseJsonData(r.stdout);
-        text = typeof data?.text === "string" ? data.text.trim() : undefined;
+        const inspected = await this.inspectVisibleExtraction(
+          testIdSelector(candidate.value));
+        if (inspected.visibleCount > 1) {
+          throw this.extractionError(
+            field, candidate, "ambiguous",
+            `matched ${inspected.visibleCount} visible elements; refusing to read the first`);
+        }
+        text = inspected.visibleCount === 1 ? inspected.text : undefined;
       } else if (candidate.strategy === "role_name") {
         if (located.ref) {
           // Use the resolved runtime ref: exact name matching in
           // snapshotRefs ignores icon-font private-use glyphs, whereas
           // agent-browser `find --exact` compares the raw name.
-          const r = await this.run(
-            ["get", "text", `@${located.ref}`, "--json"]);
-          const data = parseJsonData(r.stdout);
-          text = typeof data?.text === "string" ? data.text.trim() : undefined;
+          const ref = `@${located.ref}`;
+          if (await this.isVisible(ref)) {
+            text = await this.readSelectorText(ref);
+          }
         } else {
           const args = ["find", "role", candidate.role ?? "", "text",
             "--name", candidate.name ?? ""];
@@ -493,10 +544,10 @@ export class AgentBrowserWebAdapter implements RunnerAdapter {
           text = r.code === 0 ? r.stdout.trim().replace(/^✓\s*/, "") : undefined;
         }
       } else if (candidate.strategy === "scope_semantic" && located.ref) {
-        const r = await this.run(
-          ["get", "text", `@${located.ref}`, "--json"]);
-        const data = parseJsonData(r.stdout);
-        text = typeof data?.text === "string" ? data.text.trim() : undefined;
+        const ref = `@${located.ref}`;
+        if (await this.isVisible(ref)) {
+          text = await this.readSelectorText(ref);
+        }
       }
       if (text) return text;
       throw this.extractionError(field, candidate, "not_found");
