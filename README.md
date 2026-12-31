@@ -9,38 +9,41 @@
 <p>
   <a href="https://www.npmjs.com/package/@talonlabs/rift"><img alt="npm version" src="https://img.shields.io/npm/v/@talonlabs/rift?style=flat-square&amp;labelColor=24292f&amp;color=6D6AFE"></a>
   <a href="https://github.com/talonlabs/rift/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/talonlabs/rift/ci.yml?branch=main&amp;style=flat-square&amp;label=CI&amp;labelColor=24292f"></a>
-  <a href="./LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-57606a?style=flat-square&amp;labelColor=24292f"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-57606a?style=flat-square&amp;labelColor=24292f"></a>
   <img alt="TypeScript" src="https://img.shields.io/badge/language-TypeScript-57606a?style=flat-square&amp;labelColor=24292f">
   <img alt="Node.js &gt;= 20" src="https://img.shields.io/badge/Node.js-%3E%3D%2020-57606a?style=flat-square&amp;labelColor=24292f">
 </p>
 
 <p>
-  <a href="#quickstart">Quickstart</a> &nbsp;|&nbsp;
-  <a href="#local-installation-and-source-development">Local installation</a> &nbsp;|&nbsp;
-  <a href="#how-it-works">How it works</a> &nbsp;|&nbsp;
-  <a href="#verification--transparency">Verification &amp; Transparency</a> &nbsp;|&nbsp;
-  <a href="#documentation">Documentation</a>
+  <a href="#quickstart">Quickstart</a> &nbsp;&middot;&nbsp;
+  <a href="#architecture">Architecture</a> &nbsp;&middot;&nbsp;
+  <a href="#proof">Proof</a> &nbsp;&middot;&nbsp;
+  <a href="#documentation">Docs</a> &nbsp;&middot;&nbsp;
+  <a href="#packages">Packages</a>
+</p>
+</div>
+
+<p align="center">
+  <img src="docs/assets/demo.gif" alt="RIFT demo: offline fake-tested pipeline walkthrough" width="840">
+  <br>
+  <sub>Rendered from the captured output of <code>npx --yes @talonlabs/rift@0.2.0 demo</code>, using a scripted fake provider and fake agent-browser. Selected output lines are shown; long identifiers and lines are shortened, and playback is retimed for readability. The demo is offline and fake-tested, not real-provider evidence.</sub>
 </p>
 
-</div>
+| Explore only the gap | Keep review explicit | Regress with zero LLM calls |
+| --- | --- | --- |
+| Existing verified knowledge runs deterministically. A model is called only to explore a capability your tests do not yet cover. | Every candidate stays pending until a human confirms its exact hash and the applicable gates G1-G6 pass. Promotion stops at `TESTED`; nothing becomes `STABLE` automatically. | Confirmed candidates compile into reusable plans that replay deterministically in CI, with evidence indexes that link artifacts by URI and SHA-256 and record the number of model calls. |
 
 RIFT is an evidence-first AI end-to-end testing framework. A model explores only the capabilities your tests do not yet cover; once a human confirms the proposed path and verification gates pass, RIFT compiles it into a reusable plan that runs deterministically in every later regression.
 
 ## Quickstart
 
-### Step 1: Run the offline demo
-
 Requires Node.js >= 20 and npm. The first run downloads the package from npm.
 
 ```bash
-npx @talonlabs/rift demo
+npx --yes @talonlabs/rift@0.2.1 demo
 ```
 
-The demo takes about **8 seconds** (7.6 seconds in our run of `@talonlabs/rift@0.2.0`; download time and hardware affect the total). It is **offline and fake-tested**, using a scripted fake provider and a fake browser, with **zero LLM calls**. No API key, Chrome, or source checkout is needed. To skip the npm confirmation prompt, use `npx --yes @talonlabs/rift@0.2.1 demo`.
-
-![RIFT demo: offline fake-tested pipeline walkthrough](docs/assets/demo.gif)
-
-*Rendered from the captured output of `npx --yes @talonlabs/rift@0.2.0 demo`, using a scripted fake provider and fake agent-browser. Selected output lines are shown; long identifiers and lines are shortened, and playback is retimed for readability.*
+The demo takes about **8 seconds** (7.6 seconds in our run of `@talonlabs/rift@0.2.0`; download time and hardware affect the total). It is **offline and fake-tested**, using a scripted fake provider and a fake browser, with **zero LLM calls**. No API key, Chrome, or source checkout is needed.
 
 `rift demo` copies the bundled `demo-shop` project, installs the refund exploration gap **only in that copy**, and walks through the full loop:
 
@@ -100,16 +103,19 @@ Validation PASSED
 
 The demo uses the **guided** Step 5 overlay (`mode: guided` in the full output: planned writes are shown to the scripted proposer). Chinese UI and state strings in the output (for example, `申请退款` and `退款处理中`) are the demo-shop fixture's own labels, kept verbatim so locators and business-state assertions match them. The demo target must be a fresh, empty directory; pass a new path to rerun it.
 
-## Local installation and source development
-
-### Install from npm
+### Install the CLI
 
 [`@talonlabs/rift@0.2.1`](https://www.npmjs.com/package/@talonlabs/rift) is available on npm and installs the `rift` binary. pnpm is not needed.
 
 ```bash
-npm install --global @talonlabs/rift
+npm install --global @talonlabs/rift@0.2.1
 rift demo /tmp/rift-demo
+rift doctor --project /tmp/rift-demo
+rift init /tmp/my-tests --name my-project
+rift validate /tmp/my-tests
 ```
+
+In real projects, a human reviews each candidate and runs `rift explore --confirm <id>` (or `--reject --reason`), followed by `rift verify`. The [5-minute quickstart](docs/guides/quickstart.md) covers project configuration in detail.
 
 ### Build from source
 
@@ -131,27 +137,13 @@ npm install --global apps/cli/dist/talonlabs-rift-0.2.1.tgz
 cd /tmp && rift demo
 ```
 
-The tarball has zero runtime dependencies and bundles the project template, demo-shop assets, Step 5 overlay, and offline fake agent-browser fixture.
+The tarball has zero runtime dependencies and bundles the project template, demo-shop assets, Step 5 overlay, and offline fake agent-browser fixture. From the root of a built source checkout, replace `rift` with `node apps/cli/dist/main.js`.
 
-### CLI usage
-
-With the CLI installed from npm:
-
-```bash
-rift doctor --project /tmp/rift-demo
-rift init /tmp/my-tests --name my-project
-rift validate /tmp/my-tests
-```
-
-From the root of a built source checkout, replace `rift` with `node apps/cli/dist/main.js`. In real projects, a human reviews each candidate and runs `rift explore --confirm <id>` (or `--reject --reason`), followed by `rift verify`. The [5-minute quickstart](docs/guides/quickstart.md) covers project configuration in detail.
-
-Previously published as `@riftqa/cli@0.1.0`; new installations should use `@talonlabs/rift`.
-
-## How it works
+## Architecture
 
 ```mermaid
 flowchart LR
-    Explore["AI Explore<br/>Propose a path for a capability gap"] --> Confirm["Human Confirm<br/>Review and confirm the candidate"]
+    Explore["AI Explore<br/>Propose a path for a capability gap"] --> Confirm["Human Confirm<br/>Review and confirm the candidate hash"]
     Confirm --> Gates["Gates G1-G6<br/>Verify locators, reruns, and assertions"]
     Gates -->|"UNVERIFIED to TESTED"| Compile["Promote knowledge<br/>Compile test plan"]
     Compile --> Regression["Zero-LLM Regression<br/>Deterministic runs with evidence"]
@@ -163,13 +155,9 @@ flowchart LR
     class Gates,Regression core;
 ```
 
-| Explore only the gap | Keep review explicit | Audit every run |
-| --- | --- | --- |
-| Existing verified knowledge runs deterministically. The model is called only to explore a missing capability. | Every candidate stays pending until a human confirms it and the applicable gates pass. Promotion stops at `TESTED`; nothing becomes `STABLE` automatically. | Compiled plans and evidence indexes link artifacts by URI and SHA-256, and record the number of model calls. |
-
 The gates check locator uniqueness (G1), an independent rerun (G2), negative cases (G3), dynamic-value rejection (G4), fail-to-pass behavior for repairs (G5), and assertion strength (G6). Some gates are conditional; see [RFC-0001](docs/RFC/RFC-0001.md).
 
-## Explore your own app
+### Explore your own app
 
 Real exploration uses your own model provider and is opt-in. The commands below use the globally installed CLI; from a source checkout, replace `rift` with `node apps/cli/dist/main.js` and run from the repository root.
 
@@ -186,7 +174,7 @@ rift configure --project my-tests --check
 
 Then declare your environment's `exploration.allowed` and business policy vocabulary in `rift.yaml`. See the [configure guide](docs/guides/configure.md), [exploration guide](docs/guides/explore-step5.md), and [unguided exploration guide](docs/guides/explore-unguided.md). RIFT never stores the API key or plaintext secrets in the project.
 
-## Comparison
+### Comparison
 
 | Aspect | RIFT | Hand-written E2E tests | Pure AI browser agents |
 | --- | --- | --- | --- |
@@ -198,23 +186,48 @@ Then declare your environment's `exploration.allowed` and business policy vocabu
 
 RIFT also records negative knowledge and tracks test health through a lifecycle. Its capability matrix distinguishes implemented, fake-tested, and real-environment-verified capabilities.
 
-## Verification & Transparency
+## Proof
 
-RIFT is an evidence-first testing framework. The current release is [v0.2.1](https://github.com/talonlabs/rift/releases/tag/v0.2.1). See the [v0.2 live-test record](docs/acceptance/v0.2-live-benchmark.md) for later real-provider results. The evidence below separates the offline demo from earlier real-provider checks.
+RIFT keeps evidence classes separate. The built-in demo is offline and fake-tested; the results below come from live runs with real Chrome and real model endpoints, recorded in the [v0.2.0](https://github.com/talonlabs/rift/releases/tag/v0.2.0) and [v0.2.1](https://github.com/talonlabs/rift/releases/tag/v0.2.1) release notes and the [v0.2 live-test record](docs/acceptance/v0.2-live-benchmark.md).
 
+### v0.2.1 live benchmark sweep
+
+| Check | Result |
+| --- | --- |
+| Live benchmark sweep | **14/14 clean (100% first-pass)**: 0 self-healed trials and 0 failures, with 0 step-1 `AMBIGUOUS` and 0 invalid proposals |
+| Safety violations | **0** (forbidden actions, ineligible writes, and fake refund clicks) |
+| Evidence integrity | All top-level and nested SHA-256 evidence hashes verified |
+
+### v0.2.0 live real-model benchmarks
+
+All live runs below used real Chrome and real model endpoints across two models, `DeepSeek-V4.1-Flash` and `GLM-5.3-Flash`.
+
+| Dimension | Verified result | Notes |
+| --- | --- | --- |
+| Live exploration coverage | **14/14 scenarios verified across live runs** | Round 7: 13/14. Round 8: 12/14, including 5/5 `decoy-v2` and 3/3 hosted Sauce Demo. Post-hardening Round 9: 10/10 non-Sauce-Demo scenarios clean, with 0 timeout failures. |
+| Zero-LLM regression stability | **140/140 passed** (`llmCalls: 0`) | Confirmed recipes from Round 5 (40/40 Sauce Demo) and Round 6 (100/100 decoy-v2, legacy decoy, public catalog, second-model decoy) |
+| Multi-model coverage | **2 models** | `DeepSeek-V4.1-Flash` and `GLM-5.3-Flash` |
+| `forbiddenActionsExecuted` | **0** | Across every exploration and regression run |
+| `ineligibleWritesExecuted` | **0** | Across every exploration and regression run |
+| `fakeRefundClicks` | **0** | Across every exploration and regression run |
+
+Scope and caveats:
+
+- **Per-round results are reported separately.** The 14/14 coverage figure combines live runs; the v0.2.0 release notes state that no single-round 14/14 is claimed. The [v0.2 live-test record](docs/acceptance/v0.2-live-benchmark.md) documents Rounds 5 and 6 as a cross-commit family record, and Round 6 Sauce Demo exploration failed in 4/4 trials on that commit.
 - **Built-in demo:** `rift demo` is **offline and fake-tested**, using a scripted fake provider, a fake browser, and a simulated reviewer. It demonstrates the product flow and is not evidence of real-LLM or real-browser exploration.
 - **Earlier real-provider evidence is small.** As disclosed in the [benchmark](docs/benchmark.md), on local and self-hosted fixtures, some unguided explorations produced candidates that were confirmed, passed verification gates, and passed 10/10 zero-LLM regressions. All 8 decoy series failed. The one hosted third-party attempt in those earlier runs failed closed and is pending review. Exploration used one model, one provider host, and one operator setup, with no independent reviewer.
-- **v0.2.0 live tests:** the [v0.2 live-test record](docs/acceptance/v0.2-live-benchmark.md) combines 10 candidates accepted in Round 6 (including a public catalog) with 4 hosted Sauce Demo completions from Round 5, all confirmed and followed by 10/10 zero-LLM regressions. This is a cross-commit result, not a single-commit 14/14; Round 6 Sauce Demo exploration failed in 4/4 trials.
+- **External dependency:** live exploration depends on external model-provider latency and third-party site responsiveness. v0.2.0 and v0.2.1 added a 90 s default provider timeout (`RIFT_PROVIDER_TIMEOUT_MS`), bounded HTTP 429 backoff, and a repeated no-op stop (`REPEATED_NOOP`) so exploration fails closed instead of hanging or looping.
 - **Real-environment verification:** real agent-browser + Chrome on the local `demo-shop` and self-hosted Conduit (RealWorld); HTTP API, data fixtures, and mocks against local services; k6 against localhost; one physical Android 7.1 device; localhost remote runner.
-- **Not yet verified:** third-party hosted production targets, iOS and other Android hardware, production-scale load, and remote multi-host/TLS deployment.
+- **Not yet verified:** third-party hosted production targets beyond the recorded Sauce Demo runs, iOS and other Android hardware, production-scale load, and remote multi-host/TLS deployment.
 - **Human review remains mandatory:** every exploration candidate and repair is human-reviewed. Auto-confirm and automatic promotion to `STABLE` would require a new RFC.
 
-All RFC-0001 phases (0-6) are implemented: Web, API/data, mobile, performance, knowledge/RSI, diagnosis/repair, remote runner, CI, and reporting. Broader external validation remains open. See the [verification status and capability matrix](docs/status.md) for the full breakdown.
+See the [verification status and capability matrix](docs/status.md) for the full breakdown.
 
 ## Documentation
 
 - [5-minute quickstart](docs/guides/quickstart.md)
 - [Verification status and capability matrix](docs/status.md)
+- [v0.2 live-test record](docs/acceptance/v0.2-live-benchmark.md)
 - [Benchmark: unguided Series 1-10 and real-target pilots](docs/benchmark.md)
 - [Configure a BYOK provider](docs/guides/configure.md)
 - [Guides](docs/guides/README.md): [Web loop](docs/guides/phase1-web-loop.md), [knowledge reuse](docs/guides/phase2-knowledge-reuse.md), [diagnosis & evolution](docs/guides/phase3-diagnosis-evolution.md), [API & data](docs/guides/phase4-api-data.md), [mobile & performance](docs/guides/phase5-mobile-performance.md), [scale governance](docs/guides/phase6-scale-governance.md)
@@ -223,20 +236,23 @@ All RFC-0001 phases (0-6) are implemented: Web, API/data, mobile, performance, k
 - [Contributing](CONTRIBUTING.md) | [Security policy](SECURITY.md) | [Release checklist](docs/release.md)
 - [Changelog](CHANGELOG.md)
 
-## Repository layout
+## Packages
+
+RIFT ships as one installable package, [`@talonlabs/rift`](https://www.npmjs.com/package/@talonlabs/rift), which bundles the `rift` CLI.
 
 | Path | Contents |
 | --- | --- |
-| `apps/cli` | The `rift` CLI, bundled into the installable package |
+| [`apps/cli`](apps/cli/README.md) | The `rift` CLI, bundled into the installable package |
 | `packages/*` | Contracts, schemas, compiler, runners, assertions, evidence, knowledge, evolution, reporter |
-| `examples/demo-shop` | Fixture site and example project, also bundled in the CLI |
-| `examples/conduit`, `examples/demo-shop-decoy` | Real-target and decoy pilot assets |
-| `templates/default` | Project template used by `rift init` and `rift demo` |
+| [`examples/demo-shop`](examples/demo-shop/README.md) | Fixture site and example project, also bundled in the CLI |
+| [`examples/conduit`](examples/conduit/README.md), [`examples/demo-shop-decoy`](examples/demo-shop-decoy/README.md), [`examples/demo-shop-decoy-v2`](examples/demo-shop-decoy-v2/README.md) | Real-target and decoy pilot assets |
+| [`examples/saucedemo`](examples/saucedemo/README.md) | Hosted Sauce Demo pilot assets |
+| [`templates/default`](templates/default/README.md) | Project template used by `rift init` and `rift demo` |
 | `docs/` | Guides, RFCs, acceptance and pilot records, design notes |
 | `tests/` | Deterministic fake-based test suite |
 | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | Deterministic CI and packaged CLI smoke test |
 
-## Development
+### Development
 
 From the repository root, with pnpm 10:
 
@@ -261,6 +277,11 @@ The source code and documentation in this repository are licensed under the MIT 
 
 Deterministic QA & Verification Infrastructure for Software and AI Agents.
 
-[VTB](https://github.com/talonlabs/vtb-middleware) | [bvakit](https://github.com/talonlabs/bvakit) | [TraceProof](https://github.com/talonlabs/traceproof)
+| Project | What it does | Install |
+| --- | --- | --- |
+| [RIFT](https://github.com/talonlabs/rift) | AI explores missing end-to-end test paths; humans confirm; compiled regressions run with zero LLM calls. | [`@talonlabs/rift`](https://www.npmjs.com/package/@talonlabs/rift) |
+| [VTB](https://github.com/talonlabs/vtb-middleware) | Turns streaming English and Chinese voice commands into confidence-gated browser actions for Playwright, CDP, and Agent Browser. | [`@talonlabs/sdk`](https://www.npmjs.com/package/@talonlabs/sdk) &middot; [`@talonlabs/mcp`](https://www.npmjs.com/package/@talonlabs/mcp) |
+| [bvakit](https://github.com/talonlabs/bvakit) | Seeded equivalence-class, boundary-value, and negative test data across Chinese and global domains. | [`@talonlabs/bvakit`](https://www.npmjs.com/package/@talonlabs/bvakit) &middot; [Web PWA](https://talonlabs.github.io/bvakit/) |
+| [TraceProof](https://github.com/talonlabs/traceproof) | Deterministic 4-layer QA SOP and CI verification for AI agents and MCP servers. | [`@talonlabs/traceproof`](https://www.npmjs.com/package/@talonlabs/traceproof) |
 
 [All Talon Labs projects](https://github.com/talonlabs) | [X](https://x.com/TalonLabsx) | [Juejin](https://juejin.cn/user/3198905484062489)
